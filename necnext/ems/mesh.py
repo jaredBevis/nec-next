@@ -161,8 +161,9 @@ def build(s: Solid) -> Mesh:
                 elif abs(ay - by) < 1e-9 and abs(ax - bx) >= 2 * fine:
                     fy.append(ay)
     for v in s.vias:
-        fx += [v.x - v.radius, v.x + v.radius]
-        fy += [v.y - v.radius, v.y + v.radius]
+        # a line through the centre: the via is written as a box round it (see csx)
+        fx.append(v.x)
+        fy.append(v.y)
     for b in s.blocks:
         fx += [b.p0[0], b.p1[0]]
         fy += [b.p0[1], b.p1[1]]

@@ -50,6 +50,13 @@ def nf2ff_box(mesh: Mesh) -> Tuple[Tuple[float, float, float], Tuple[float, floa
     return lo, hi
 
 
+def _cover(lines, c: float, r: float):
+    """(lo, hi) spanning c +- r, widened to reach the mesh line nearest to c."""
+    lines = np.asarray(lines)
+    near = float(lines[int(np.argmin(np.abs(lines - c)))])
+    return min(c - r, near), max(c + r, near)
+
+
 def write_model(s: Solid, mesh: Mesh, path: str, nf2ff_freqs_hz: Optional[Sequence[float]] = None,
                 excite_port: Optional[int] = None) -> dict:
     """Write the FDTD model to ``path``.
@@ -99,10 +106,13 @@ def write_model(s: Solid, mesh: Mesh, path: str, nf2ff_freqs_hz: Optional[Sequen
                                  QtyVertices=str(len(m.points)))
             for (px, py) in m.points:
                 ET.SubElement(poly, "Vertex", X1=_f(px), X2=_f(py))
+    # vias: a PEC box round the via that always holds at least one mesh line in x and
+    # in y.  A cylinder thinner than a cell can miss every grid edge and then does
+    # nothing at all, which leaves stitched ground pours unconnected.
     for v in s.vias:
-        cyl = ET.SubElement(pec, "Cylinder", Priority="10", Radius=_f(v.radius))
-        ET.SubElement(cyl, "P1", X=_f(v.x), Y=_f(v.y), Z=_f(v.z0))
-        ET.SubElement(cyl, "P2", X=_f(v.x), Y=_f(v.y), Z=_f(v.z1))
+        xa, xb = _cover(mesh.x, v.x, v.radius)
+        ya, yb = _cover(mesh.y, v.y, v.radius)
+        _box(pec, (xa, ya, v.z0), (xb, yb, v.z1), prio=10)
 
     # dielectric blocks
     for i, bk in enumerate(s.blocks):

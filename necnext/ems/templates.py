@@ -101,7 +101,7 @@ def printed_ifa(f_mhz: float = 2450.0, er: float = 4.3, h: float = 1.6, tan_d: f
     eeff = (er + 1) / 2
     La = lam0 / 4 / math.sqrt(eeff) * 1.05
     d = new_solid(f"Printed inverted-F {f_mhz / 1000:g} GHz")
-    d["variables"] = {"La": f"{La:.2f}", "Ha": "5", "w": "1", "Sf": "4", "h": f"{h:g}",
+    d["variables"] = {"La": f"{La:.2f}", "Ha": "5", "w": "1", "Sf": "4.3", "h": f"{h:g}",
                       "Bw": "30", "Bl": "40", "Kl": "8"}
     # board: ground region from y=-Bl/2 to Bl/2-Kl, antenna keep-out strip of length Kl at the top
     d["board"] = {"width": "Bw", "length": "Bl"}
@@ -118,7 +118,11 @@ def printed_ifa(f_mhz: float = 2450.0, er: float = 4.3, h: float = 1.6, tan_d: f
          "points": [["-Bw/2+2", f"{top}+Ha"], ["-Bw/2+2+La", f"{top}+Ha"]]},
         {"name": "Feed arm", "level": 1, "shape": "track", "width": "w",
          "points": [["-Bw/2+2+Sf", f"{top}+1"], ["-Bw/2+2+Sf", f"{top}+Ha"]]}]
+    # stitch the two ground pours together all over: joined along one edge only they
+    # form a parallel-plate cavity whose modes put extra dips in S11
     d["vias"] = [{"x": f"-Bw/2+{k}", "y": f"{top}-1", "from": 0, "to": 1, "diameter": "0.6"} for k in (2, 8, 14, 20, 26)]
+    d["vias"] += [{"x": f"-Bw/2+{k}", "y": f"{top}-1-{j}*6", "from": 0, "to": 1, "diameter": "0.6"}
+                  for j in (1, 2, 3, 4, 5) for k in (2, 8, 14, 20, 26)]
     d["ports"] = [{"name": "Feed", "dir": "y", "x": "-Bw/2+2+Sf", "y": f"{top}+0.5", "level": 1, "gap": "1",
                    "R": "50"}]
     d["sim"] = _sim(f_mhz * 0.7, f_mhz * 1.3)
