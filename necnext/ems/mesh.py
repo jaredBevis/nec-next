@@ -152,6 +152,14 @@ def build(s: Solid) -> Mesh:
             ys = [p[1] for p in m.points]
             fx += [min(xs), max(xs)]
             fy += [min(ys), max(ys)]
+            # long straight edges of an outline (zone fills, imported pads) get a line too
+            n = len(m.points)
+            for k in range(n):
+                (ax, ay), (bx, by) = m.points[k], m.points[(k + 1) % n]
+                if abs(ax - bx) < 1e-9 and abs(ay - by) >= 2 * fine:
+                    fx.append(ax)
+                elif abs(ay - by) < 1e-9 and abs(ax - bx) >= 2 * fine:
+                    fy.append(ay)
     for v in s.vias:
         fx += [v.x - v.radius, v.x + v.radius]
         fy += [v.y - v.radius, v.y + v.radius]

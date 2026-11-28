@@ -470,6 +470,8 @@ class MainWindow(QtWidgets.QMainWindow):
         a_new = act("New", self.new_file, "Ctrl+N")
         self.a_new_solid = act("New openEMS design…", self.new_solid_dialog, "Ctrl+Shift+N",
                                "Planar, slot or dielectric antenna simulated with openEMS (advanced mode)")
+        self.a_import_kicad = act("Import KiCad PCB…", self.import_kicad,
+                                  tip="Read the antenna region of a KiCad board as an openEMS design (advanced mode)")
         a_ems_help = act("Installing openEMS", self.openems_help)
         a_open = act("Open…", self.open_dialog, "Ctrl+O")
         a_save = act("Save", self.save, "Ctrl+S")
@@ -494,6 +496,7 @@ class MainWindow(QtWidgets.QMainWindow):
         m = mb.addMenu("&File")
         for a in (a_new, self.a_new_solid, a_open, a_save, a_saveas):
             m.addAction(a)
+        m.addAction(self.a_import_kicad)
         self.recent_menu = m.addMenu("Open recent")
         self._fill_recent()
         ex = m.addMenu("Examples")
@@ -566,6 +569,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _advanced_changed(self):
         on = self.advanced
         self.a_new_solid.setEnabled(on)
+        self.a_import_kicad.setEnabled(on)
         if hasattr(self, "ems_examples"):
             self.ems_examples.setEnabled(on)
 
@@ -1182,6 +1186,32 @@ class MainWindow(QtWidgets.QMainWindow):
         d = fn(**kw)
         self._example_name = None
         self._set_solid(d, None)
+
+    def import_kicad(self):
+        if not self.advanced:
+            self._advanced_needed()
+            return
+        if not self._confirm_discard():
+            return
+        from . import kicad_dialog
+        start = self.settings.value("kicad_dir", "") or os.path.expanduser("~")
+        rep = kicad_dialog.run(self, str(start))
+        if rep is None:
+            return
+        src = rep.design.get("source", {}).get("kicad", "")
+        if src:
+            self.settings.setValue("kicad_dir", os.path.dirname(src))
+        self._example_name = rep.design.get("name")
+        self._set_solid(rep.design, None)
+        self._dirty = True
+        self._update_title()
+        c = rep.counts
+        msg = (f"Imported {c.get('tracks', 0)} track pieces, {c.get('pads', 0)} pads, {c.get('zones', 0)} zone fills, "
+               f"{c.get('graphics', 0)} copper shapes and {c.get('vias', 0)} vias"
+               f" ({c.get('clipped', 0)} cut by the crop).")
+        self.statusBar().showMessage(msg, 15000)
+        if rep.warnings:
+            QtWidgets.QMessageBox.information(self, "KiCad import", msg + "\n\n" + "\n".join("• " + w for w in rep.warnings))
 
     def _advanced_needed(self):
         r = QtWidgets.QMessageBox.question(

@@ -233,7 +233,7 @@ reg delete HKCU\Software\NecNext /f
 
 | Extension | Contents |
 |---|---|
-| `.nnx` | NEC Next design (JSON): elements, items, variables, design and simulation settings. |
+| `.nnx` | NEC Next design (JSON): elements, items, variables, design and simulation settings. openEMS designs use the same extension with `"kind": "solid"`. |
 | `.nec` | Standard NEC-2 card deck. |
 
 ### Source layout
@@ -262,6 +262,12 @@ NEC2c models wires. For patches, printed inverted-F antennas, slots, dielectric 
 
 The design panel has tabs for parameters (variables with units such as `mm` or `mil`), board and stackup, copper shapes, ports, vias, dielectric blocks and openEMS settings. The openEMS tab estimates the mesh size, memory and run time before you run. **Run** does one FDTD run that gives the whole sweep plus far-field data at 12 frequencies, so moving the pattern marker afterwards takes under a second. Designs are saved as `.nnx` files with `"kind": "solid"`.
 
+### Importing an antenna from KiCad
+
+*File ▸ Import KiCad PCB…* reads a `.kicad_pcb` file (KiCad 6 or later). Drag a rectangle over the antenna and the ground you want to include, or use **Around feed ±**; only copper inside the rectangle is read, so a busy ground net elsewhere on the board costs nothing. Pick the feed: either across the gap between two pads (a 0 Ω or matching footprint is ideal) or from a pad down to the ground copper under it. The import brings the stackup (thickness, εr and loss tangent), tracks, arcs, pads, copper graphics, zone fills with their holes, vias and the board outline, all cut to the crop. Copper layers with nothing inside the crop are left out and their dielectric merged, which keeps thin inner prepregs from slowing the run. Refill zones in KiCad before saving the board.
+
+KiCad tracks have round ends, so a track reaches half its width past each end point. The importer keeps that copper, so an imported antenna can resonate a few percent lower than a hand-entered one with square ends.
+
 An FDTD run takes seconds to minutes rather than milliseconds. Start with the *Coarse* mesh while tuning, then confirm with *Normal* or *Fine*.
 
 ## 11. License
@@ -276,6 +282,9 @@ It uses and bundles:
 | Qt for Python: PySide6 (Windows) / PyQt5 (Linux) | LGPL-3.0 / GPL-3.0 |
 | pyqtgraph | MIT |
 | NumPy | BSD-3-Clause |
+| KiCad board reader (`necnext/ems/kicad_pcb.py`, from pcb-fem) | LGPL-2.1-or-later |
+| openEMS and CSXCAD (installed separately, optional) | GPL-3.0 / LGPL-3.0 |
+| h5py (optional, advanced mode) | BSD-3-Clause |
 | PyOpenGL | BSD-style |
 
 NEC-2 itself was developed at Lawrence Livermore National Laboratory, and nec2c is Neoklis Kyriazis' (5B4AZ) C translation of it. Simulation results are only as good as the model. Check important designs against measurements.
