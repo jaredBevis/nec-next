@@ -23,7 +23,8 @@ By KB6JRD · version 0.3 · GPL-3.0-or-later
 7. Raw NEC decks
 8. Keyboard shortcuts
 9. Install, uninstall and troubleshooting
-10. License
+10. Advanced mode: openEMS for printed and solid antennas
+11. License
 
 ## 1. Quick start
 
@@ -251,7 +252,19 @@ bin/windows/     nec2c.exe and its source
 tests/           pytest tests
 ```
 
-## 10. License
+## 10. Advanced mode: openEMS for printed and solid antennas
+
+NEC2c models wires. For patches, printed inverted-F antennas, slots, dielectric resonators and anything on a PCB substrate, NEC Next can use [openEMS](https://openems.de), a free FDTD solver, as a second engine. NEC2c stays the default; openEMS is only used for designs created in advanced mode.
+
+1. Install openEMS outside NEC Next. The step-by-step guide for Windows, Debian, Ubuntu and Raspberry Pi is in [docs/INSTALL_OPENEMS.md](docs/INSTALL_OPENEMS.md) (also under *Help ▸ Installing openEMS*). You also need the Python `h5py` package.
+2. In *Tools ▸ Settings*, set the openEMS folder, press **Test**, then tick **Advanced mode**. The tick box stays disabled until openEMS is found.
+3. Use *File ▸ New openEMS design…* (Ctrl+Shift+N) or *File ▸ Examples ▸ openEMS designs* to start from a probe-fed patch, inset-fed patch, slot dipole, inverted-F, dielectric resonator or a strip dipole that can be checked against NEC2c.
+
+The design panel has tabs for parameters (variables with units such as `mm` or `mil`), board and stackup, copper shapes, ports, vias, dielectric blocks and openEMS settings. The openEMS tab estimates the mesh size, memory and run time before you run. **Run** does one FDTD run that gives the whole sweep plus far-field data at 12 frequencies, so moving the pattern marker afterwards takes under a second. Designs are saved as `.nnx` files with `"kind": "solid"`.
+
+An FDTD run takes seconds to minutes rather than milliseconds. Start with the *Coarse* mesh while tuning, then confirm with *Normal* or *Fine*.
+
+## 11. License
 
 **NEC Next** is © 2026 KB6JRD. It is free software under the **GNU General Public License v3.0 or later** (see `LICENSE`). You may use, study, share and change it. If you distribute it, or a changed version, you must do so under the same license and include the source.
 
