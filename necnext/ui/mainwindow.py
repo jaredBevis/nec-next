@@ -6,13 +6,14 @@ import math
 import os
 import threading
 import time
-from typing import Optional
+from typing import Callable, Optional
 
 import numpy as np
 
 from .. import __version__
-from ..deck import GROUND_PRESETS, Deck, Ground, build_geometry_deck, build_pattern_deck, build_sweep_deck
-from ..engine import NecError, RunResult, Runner, find_nec2c, pattern_metrics
+from ..deck import GROUND_PRESETS, Deck, Ground
+from ..engines import Engine, EngineError, NecEngine, PatternRequest, SweepRequest, engine_for
+from ..engine import RunResult, find_nec2c, pattern_metrics
 from . import theme
 from .compat import QAction, Qt, QtCore, QtGui, QtWidgets, Signal, exec_
 from .editor import DeckEditor, VariablePanel
@@ -38,32 +39,36 @@ EN
 
 # ------------------------------------------------------------------ jobs
 class Job(QtCore.QObject):
-    """Runs a nec2c deck on a worker thread and reports back on the GUI thread."""
+    """Runs one engine call on a worker thread and reports back on the GUI thread.
+
+    ``start(work, tag)`` makes a fresh engine and calls ``work(engine)``; starting
+    again cancels the previous run, whose result is then dropped.
+    """
     done = Signal(object, object)       # (RunResult, tag)
     failed = Signal(str, object)
 
-    def __init__(self, exe: Optional[str]):
+    def __init__(self, make_engine: Callable[[], Engine]):
         super().__init__()
-        self.exe = exe
-        self.runner: Optional[Runner] = None
+        self.make_engine = make_engine
+        self.runner: Optional[Engine] = None
 
-    def start(self, deck_text: str, tag=None):
+    def start(self, work: Callable[[Engine], RunResult], tag=None):
         self.cancel()
-        runner = Runner(self.exe)
-        self.runner = runner
+        engine = self.make_engine()
+        self.runner = engine
 
-        def work():
+        def run():
             try:
-                res = runner.run(deck_text)
-                if runner is self.runner:
+                res = work(engine)
+                if engine is self.runner:
                     self.done.emit(res, tag)
-            except NecError as e:
-                if runner is self.runner and str(e) != "Cancelled":
+            except EngineError as e:
+                if engine is self.runner and not engine.cancelled and str(e) != "Cancelled":
                     self.failed.emit(str(e), tag)
             except Exception as e:  # pragma: no cover
-                if runner is self.runner:
+                if engine is self.runner:
                     self.failed.emit(f"{type(e).__name__}: {e}", tag)
-        threading.Thread(target=work, daemon=True).start()
+        threading.Thread(target=run, daemon=True).start()
 
     def cancel(self):
         if self.runner:
@@ -116,9 +121,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._t0 = {}
         exe = self.settings.value("nec2c_path", "") or None
         self.exe = find_nec2c(exe or "")
-        self.job_geom = Job(self.exe)
-        self.job_sweep = Job(self.exe)
-        self.job_pat = Job(self.exe)
+        self.job_geom = Job(self._make_engine)
+        self.job_sweep = Job(self._make_engine)
+        self.job_pat = Job(self._make_engine)
         self.job_geom.done.connect(self._geom_done)
         self.job_geom.failed.connect(self._geom_failed)
         self.job_sweep.done.connect(self._sweep_done)
@@ -165,6 +170,10 @@ class MainWindow(QtWidgets.QMainWindow):
             self.move(av.topLeft())
 
     # -------------------------------------------------------------- UI build
+    def _make_engine(self) -> Engine:
+        """A fresh engine for the current model (NEC2c for decks and wire designs)."""
+        return NecEngine(self.exe)
+
     def _build_ui(self):
         central = QtWidgets.QWidget()
         central.setObjectName("central")
@@ -911,7 +920,8 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self._refit = refit
         self._t0["geom"] = time.time()
-        self.job_geom.start(build_geometry_deck(self.deck), tag=force_run)
+        deck = self.deck
+        self.job_geom.start(lambda eng: eng.geometry(deck), tag=force_run)
         if (self.cb_auto.isChecked() or force_run) and not errs:
             self.run_all()
 
@@ -1178,9 +1188,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._update_tiles()
 
     def _precheck(self) -> bool:
-        if not self.exe:
-            self._show_error("nec2c was not found. Install it (Raspberry Pi / Linux: sudo apt install nec2c) "
-                             "or set its location under Tools ▸ Settings.")
+        ok, why = engine_for(self.deck).available(self.exe or "")
+        if not ok:
+            self._show_error(why)
             return False
         if self.deck.errors:
             self._show_error("Fix the deck errors first.")
@@ -1203,10 +1213,11 @@ class MainWindow(QtWidgets.QMainWindow):
         if not self._precheck():
             return
         gstep = 10.0
-        txt = build_sweep_deck(self.deck, self._ground(), self.f_start.value(), self.f_stop.value(),
-                               self.f_steps.value(), self.cb_gain.isChecked(), gstep)
+        deck = self.deck
+        req = SweepRequest(self.f_start.value(), self.f_stop.value(), self.f_steps.value(),
+                           self.cb_gain.isChecked(), gstep, self._ground())
         self._t0["sweep"] = time.time()
-        self.job_sweep.start(txt)
+        self.job_sweep.start(lambda eng: eng.sweep(deck, req))
         self._busy()
 
     def run_pattern(self):
@@ -1214,9 +1225,10 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         f = self.pattern_freq or self.f_pat.value()
         step = float(self.pat_res.currentText().rstrip("°"))
-        txt = build_pattern_deck(self.deck, self._ground(), f, step)
+        deck = self.deck
+        req = PatternRequest(f, step, self._ground())
         self._t0["pat"] = time.time()
-        self.job_pat.start(txt, tag=f)
+        self.job_pat.start(lambda eng: eng.pattern(deck, req), tag=f)
         self._busy()
 
     def stop(self):
@@ -1415,8 +1427,6 @@ class MainWindow(QtWidgets.QMainWindow):
             self.settings.setValue("nec2c_path", path.text().strip())
             self.settings.setValue("use_gl", "true" if use_gl.isChecked() else "false")
             self.exe = find_nec2c(path.text().strip())
-            for j in (self.job_geom, self.job_sweep, self.job_pat):
-                j.exe = self.exe
             self._update_status()
 
     def card_help(self):
