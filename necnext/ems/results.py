@@ -71,6 +71,48 @@ def sweep_results(sim_dir: str, info: dict, freqs_mhz: Sequence[float]) -> List[
     return out
 
 
+def s_column(sim_dir: str, info: dict, j: int, freqs_mhz: Sequence[float]) -> np.ndarray:
+    """Column j of the S matrix (ports x freqs) from a run that drove port j only.
+    Every port's own resistance is its reference impedance."""
+    fh = np.asarray(freqs_mhz) * 1e6
+    ports = info["ports"]
+    uf_j, if_j = port_spectra(sim_dir, ports[j], fh)
+    a_j, _, _, _ = port_waves(uf_j, if_j, ports[j]["R"])
+    col = np.zeros((len(ports), len(fh)), dtype=complex)
+    for i, p in enumerate(ports):
+        uf, if_ = port_spectra(sim_dir, p, fh)
+        _, b_i, _, _ = port_waves(uf, if_, p["R"])
+        # scale the voltage waves to power waves so ports with different R compare properly
+        col[i] = b_i / a_j * np.sqrt(ports[j]["R"] / p["R"])
+    return col
+
+
+def write_touchstone(path: str, freqs_mhz: Sequence[float], S: np.ndarray, z0: float = 50.0,
+                     comment: str = "") -> None:
+    """Touchstone v1 file (S as ports x ports x freqs), magnitude/angle, MHz."""
+    n = S.shape[0]
+    with open(path, "w") as f:
+        f.write("! NEC Next / openEMS S-parameters\n")
+        for line in comment.splitlines():
+            f.write(f"! {line}\n")
+        f.write(f"# MHz S MA R {z0:g}\n")
+        for k, fr in enumerate(freqs_mhz):
+            vals = []
+            # 2-port files are column-major (S11 S21 S12 S22); the rest row-major, 4 pairs a line
+            order = [(0, 0), (1, 0), (0, 1), (1, 1)] if n == 2 else [(i, j) for i in range(n) for j in range(n)]
+            for i, j in order:
+                v = S[i, j, k]
+                vals.append(f"{abs(v):.6g} {np.degrees(np.angle(v)):.4f}")
+            if n <= 2:
+                f.write(f"{fr:.6f} " + " ".join(vals) + "\n")
+            else:
+                for r in range(n):
+                    row = vals[r * n:(r + 1) * n]
+                    for c in range(0, n, 4):
+                        lead = f"{fr:.6f} " if (r == 0 and c == 0) else "           "
+                        f.write(lead + " ".join(row[c:c + 4]) + "\n")
+
+
 def read_nf2ff(path: str) -> Dict:
     """Read the nf2ff program's HDF5 result."""
     import h5py

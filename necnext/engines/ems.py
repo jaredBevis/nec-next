@@ -227,9 +227,10 @@ class EmsEngine(Engine):
             raise EngineError(f"{os.path.basename(args[0])} failed (exit code {rc}):\n{tail}")
         return text
 
-    def _simulate(self, s: Solid, dump_mhz: List[float], timeout: float) -> dict:
-        """Run openEMS (or reuse a cached run that has the wanted near-field dumps)."""
-        key = _key(s)
+    def _simulate(self, s: Solid, dump_mhz: List[float], timeout: float, excite: Optional[int] = None) -> dict:
+        """Run openEMS (or reuse a cached run that has the wanted near-field dumps).
+        ``excite`` drives that port alone (the others terminated), for S parameters."""
+        key = _key(s) + ("" if excite is None else f"/port{excite}")
         with _CACHE_LOCK:
             e = _CACHE.get(key)
         if e and all(any(abs(f - g) < 1e-6 for g in e["dumped"]) for f in dump_mhz):
@@ -238,7 +239,8 @@ class EmsEngine(Engine):
         m = meshmod.build(s)
         est = meshmod.estimate(s, m)
         d = tempfile.mkdtemp(prefix="necnext_ems_")
-        info = csx.write_model(s, m, os.path.join(d, "model.xml"), [f * 1e6 for f in dump_mhz] or None)
+        info = csx.write_model(s, m, os.path.join(d, "model.xml"), [f * 1e6 for f in dump_mhz] or None,
+                               excite_port=excite)
         self._end_db = s.end_db
         self._report(0.0, f"openEMS: {est['cells']:,} cells, about {est['memory_mb']:.0f} MB")
         args = [self.exe, "model.xml"]
@@ -294,6 +296,27 @@ class EmsEngine(Engine):
             frs[k].pattern = pat.freqs[0].pattern
             res.extra["pattern"] = pat
         return res
+
+    def s_params(self, model, f_start: float, f_stop: float, steps: int = 201):
+        """S matrix (ports x ports x freqs) from one run per port, each port driven alone.
+        Returns (freqs in MHz, S, run log of the last run)."""
+        s = self.solid(model)
+        s.f_start, s.f_stop = float(f_start), float(f_stop)
+        freqs = list(np.linspace(s.f_start, s.f_stop, max(2, int(steps))))
+        n = len(s.ports)
+        S = np.zeros((n, n, len(freqs)), dtype=complex)
+        log = ""
+        for j in range(n):
+            if self.cancelled:
+                raise EngineError("Cancelled")
+            self._report(None, f"openEMS: driving port {j + 1} of {n}")
+            e = self._simulate(s, [], timeout=24 * 3600, excite=j)
+            try:
+                S[:, j, :] = results.s_column(e["dir"], e["info"], j, freqs)
+            except (OSError, ValueError) as ex:
+                raise EngineError(f"Could not read the openEMS port results: {ex}") from ex
+            log = e["log"]
+        return freqs, S, log
 
     def pattern(self, model, req: PatternRequest) -> RunResult:
         s = self.solid(model)

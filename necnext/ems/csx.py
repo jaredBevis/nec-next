@@ -127,8 +127,11 @@ def write_model(s: Solid, mesh: Mesh, path: str, nf2ff_freqs_hz: Optional[Sequen
         else:
             _box(prims, bk.p0, bk.p1, prio=1)
 
-    # lumped ports, as openEMS's LumpedPort does it
+    # lumped ports, as openEMS's LumpedPort does it.  A port's phase is applied as a time
+    # delay of its pulse (exact at the band centre f0): phase +90 deg means it leads, so
+    # every other port is delayed relative to the one with the largest phase.
     probes = []
+    p_max = max((p.phase for p in s.ports if p.amplitude != 0), default=0.0)
     for n, p in enumerate(s.ports, start=1):
         ny = p.ny
         a, b = tuple(p.a), tuple(p.b)
@@ -138,7 +141,7 @@ def write_model(s: Solid, mesh: Mesh, path: str, nf2ff_freqs_hz: Optional[Sequen
         driven = (excite_port is None and p.amplitude != 0) or excite_port == n - 1
         if driven:
             amp = p.amplitude if excite_port is None else 1.0
-            delay = (p.phase / 360.0) / f0 if excite_port is None else 0.0
+            delay = ((p_max - p.phase) / 360.0) / f0 if excite_port is None else 0.0
             vec = [0.0, 0.0, 0.0]
             vec[ny] = -sgn * amp
             _el, prims = props.add("Excitation", f"port_excite_{n}", Type="0", Number="0", Enabled="1",

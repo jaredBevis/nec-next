@@ -272,6 +272,10 @@ KiCad tracks have round ends, so a track reaches half its width past each end po
 
 On the Metal tab, select a rectangle (imported straight tracks and rectangular pads are rectangles) and press **Make parameter…** to turn its length along x or y into a parameter, keeping one end where it is. *Tools ▸ Tune parameter (openEMS)…* then either sweeps a parameter over a list of values or moves it until the S11 minimum sits on a target frequency (usually three or four runs), and **Use selected value** puts the result into the design. Changes are not written back to the KiCad board yet; the design's notes give the KiCad origin so the new length can be entered there by hand.
 
+### Several ports and phased arrays
+
+Give each element its own port and set **Amp** and **Phase °** on the Ports tab: one run drives them all together, and the pattern is the array's pattern. A port with a larger phase leads, so the beam swings away from it. The phase is applied as a time delay of that port's pulse, which is exact at the centre of the sweep. With more than one port, **Show port** in the Simulation panel picks whose active impedance the tiles, SWR and Smith chart show. *Tools ▸ Port coupling and S-parameters (openEMS)…* runs once per port with the others terminated, plots every |S|, shows the matrix at any frequency and saves a Touchstone `.sNp` file. The *Two-patch array (phased)* example has a `dphi` parameter to try this.
+
 An FDTD run takes seconds to minutes rather than milliseconds. Start with the *Coarse* mesh while tuning, then confirm with *Normal* or *Fine*.
 
 ## 11. License

@@ -166,6 +166,28 @@ def strip_dipole(f_mhz: float = 2450.0) -> dict:
     return d
 
 
+def patch_array(f_mhz: float = 2450.0, er: float = 4.3, h: float = 1.6, tan_d: float = 0.02) -> dict:
+    """Two probe-fed patches half a wavelength apart along y, each with its own port.
+    ``dphi`` is the phase of port 2 relative to port 1: the beam swings away from the
+    leading element, by asin(dphi / 180 * lambda / (2 d)) for spacing d."""
+    W, L = _patch_dims(f_mhz, er, h)
+    lam0 = C0 / (f_mhz * 1e6) * 1e3
+    d = new_solid(f"Two-patch array {f_mhz / 1000:g} GHz")
+    d["variables"] = {"W": f"{W:.2f}", "L": f"{L:.2f}", "h": f"{h:g}", "feed": f"{L * 0.3:.2f}",
+                      "d": f"{lam0 / 2:.2f}", "dphi": "0", "Gx": f"{2 * L:.1f}", "Gy": f"d+{2 * W:.1f}"}
+    d["board"] = {"width": "Gx", "length": "Gy"}
+    d["layers"] = [{"name": "Substrate", "thickness": "h", "eps_r": f"{er:g}", "tan_d": f"{tan_d:g}"}]
+    d["metals"] = [{"name": "Ground", "level": 0, "shape": "rect", "x": "0", "y": "0", "w": "Gx", "l": "Gy"},
+                   {"name": "Patch 1", "level": 1, "shape": "rect", "x": "0", "y": "-d/2", "w": "L", "l": "W"},
+                   {"name": "Patch 2", "level": 1, "shape": "rect", "x": "0", "y": "d/2", "w": "L", "l": "W"}]
+    d["ports"] = [{"name": "Feed 1", "dir": "z", "x": "-feed", "y": "-d/2", "from": 0, "to": 1, "R": "50",
+                   "amplitude": "1", "phase": "0"},
+                  {"name": "Feed 2", "dir": "z", "x": "-feed", "y": "d/2", "from": 0, "to": 1, "R": "50",
+                   "amplitude": "1", "phase": "dphi"}]
+    d["sim"] = _sim(f_mhz * 0.75, f_mhz * 1.25)
+    return d
+
+
 TEMPLATES: Dict[str, Callable[..., dict]] = {
     "Probe-fed patch": probe_patch,
     "Inset-fed patch": inset_patch,
@@ -173,4 +195,5 @@ TEMPLATES: Dict[str, Callable[..., dict]] = {
     "Printed inverted-F (PIFA/IFA)": printed_ifa,
     "Dielectric resonator (cylinder)": dielectric_resonator,
     "Strip dipole (NEC2c cross-check)": strip_dipole,
+    "Two-patch array (phased)": patch_array,
 }

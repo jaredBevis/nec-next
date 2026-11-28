@@ -397,7 +397,16 @@ class MainWindow(QtWidgets.QMainWindow):
         r = 0
         self.engine_l = QtWidgets.QLabel("Engine: NEC2c")
         self.engine_l.setObjectName("muted")
-        g.addWidget(self.engine_l, r, 0, 1, 4)
+        g.addWidget(self.engine_l, r, 0, 1, 2)
+        self.port_l = QtWidgets.QLabel("Show port")
+        self.port_sel = QtWidgets.QComboBox()
+        self.port_sel.setToolTip("With several ports driven together (an array), the tiles, SWR and Smith chart "
+                                 "show this port's active impedance")
+        self.port_sel.currentIndexChanged.connect(self._port_changed)
+        g.addWidget(self.port_l, r, 2)
+        g.addWidget(self.port_sel, r, 3)
+        self.port_l.hide()
+        self.port_sel.hide()
         r += 1
         g.addWidget(QtWidgets.QLabel("Sweep"), r, 0)
         g.addWidget(self.f_start, r, 1)
@@ -488,6 +497,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.a_pat = act("Pattern", self.run_pattern, "F8", "Far-field pattern at the selected frequency (F8)")
         a_stop = act("Stop", self.stop, "Esc")
         a_settings = act("Settings…", self.settings_dialog)
+        self.a_coupling = act("Port coupling and S-parameters (openEMS)…", self.coupling_dialog,
+                              tip="S matrix of a design with several ports, with Touchstone export")
         self.a_tune = act("Tune parameter (openEMS)…", self.tune_dialog,
                           tip="Sweep a parameter, or move it until S11 is lowest at a target frequency")
         a_about = act("About", self.about)
@@ -533,6 +544,7 @@ class MainWindow(QtWidgets.QMainWindow):
             m.addAction(a)
         m = mb.addMenu("&Tools")
         m.addAction(self.a_tune)
+        m.addAction(self.a_coupling)
         m.addSeparator()
         m.addAction(a_settings)
         m = mb.addMenu("&Help")
@@ -1064,6 +1076,9 @@ class MainWindow(QtWidgets.QMainWindow):
             w.setVisible(not solid)
         self.ground_l.setVisible(not solid)
         self.cb_auto.setEnabled(not solid)
+        if not solid:
+            self.port_l.hide()
+            self.port_sel.hide()
         if solid:
             self._auto_before = self.cb_auto.isChecked()
             self.cb_auto.setChecked(False)
@@ -1094,6 +1109,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._set_quiet(self.f_pat, float(sim.get("pattern", (lo + hi) / 2)))
         self._set_quiet(self.z0, float(sim.get("z0", 50)))
         self.solid_panel.set_design(d)
+        self._sweep_raw = self._pat_raw = None
+        self._refresh_ports()
         self._dirty = False
         self._update_title()
         self._clear_results()
@@ -1116,7 +1133,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self._dirty = True
             self._update_title()
         self.sweep = self.pat = None
+        self._sweep_raw = self._pat_raw = None
         self._dumped = []
+        self._refresh_ports()
         self._clear_results()
         self._solid_geometry()
 
@@ -1206,6 +1225,22 @@ class MainWindow(QtWidgets.QMainWindow):
         dlg = TuneDialog(self, self.design, lambda: self._make_engine(), self.z0.value(), apply)
         dlg.show()
         self._tune_dlg = dlg
+
+    def coupling_dialog(self):
+        if not self.is_solid:
+            QtWidgets.QMessageBox.information(self, "Port coupling",
+                                              "Port coupling works on openEMS designs. Open or create one first.")
+            return
+        self._solid_sim_sync()
+        from .coupling_dialog import CouplingDialog
+        try:
+            dlg = CouplingDialog(self, ems_model.copy_design(self.design), self._make_engine,
+                                 self.f_steps.value(), self.pattern_freq or self.f_pat.value())
+        except ems_model.ModelError as e:
+            self._show_error(str(e))
+            return
+        dlg.show()
+        self._coupling_dlg = dlg
 
     def import_kicad(self):
         if not self.advanced:
@@ -1637,7 +1672,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.job_sweep.runner = None
         self.sweep = res
         if self.is_solid:
-            self._solid_sweep_done(res)
+            self._sweep_raw = res
+            self.sweep = self._port_view(res)
+            self._solid_sweep_done(self.sweep)
             return
         dt = time.time() - self._t0.get("sweep", time.time())
         z0 = self.z0.value()
@@ -1655,6 +1692,48 @@ class MainWindow(QtWidgets.QMainWindow):
         self.status_l.setText(f"Sweep: {len(res.freqs)} frequencies in {dt:.2f} s")
         self._update_tiles()
         self._busy()
+
+    # ---- several ports: which one's active impedance the views show
+    def _refresh_ports(self):
+        ports = (self.design or {}).get("ports") or [] if self.is_solid else []
+        cur = self.port_sel.currentIndex()
+        self.port_sel.blockSignals(True)
+        self.port_sel.clear()
+        for i, p in enumerate(ports):
+            self.port_sel.addItem(f"{i + 1}: {p.get('name') or 'Port'}")
+        self.port_sel.setCurrentIndex(cur if 0 <= cur < len(ports) else 0)
+        self.port_sel.blockSignals(False)
+        many = len(ports) > 1
+        self.port_l.setVisible(many)
+        self.port_sel.setVisible(many)
+
+    def _port_view(self, res: Optional[RunResult]) -> Optional[RunResult]:
+        """The result with the chosen port's source first (FreqResult.z reads the first)."""
+        k = self.port_sel.currentIndex()
+        if res is None or k <= 0:
+            return res
+        import dataclasses
+        frs = []
+        for fr in res.freqs:
+            if len(fr.sources) > k:
+                fr = dataclasses.replace(fr, sources=[fr.sources[k]] + fr.sources[:k] + fr.sources[k + 1:])
+            frs.append(fr)
+        return dataclasses.replace(res, freqs=frs)
+
+    def _port_changed(self):
+        if not self.is_solid:
+            return
+        z0 = self.z0.value()
+        if getattr(self, "_sweep_raw", None):
+            self.sweep = self._port_view(self._sweep_raw)
+            self.sweepv.set_data(self.sweep.freqs, z0)
+            self.smith.set_data(self.sweep.freqs, z0)
+            f = self.pattern_freq or self.f_pat.value()
+            self.sweepv.set_marker(f)
+            self.smith.set_marker(f)
+        if getattr(self, "_pat_raw", None):
+            self.pat = self._port_view(self._pat_raw)
+        self._update_tiles()
 
     def _solid_sweep_done(self, res: RunResult):
         dt = time.time() - self._t0.get("sweep", time.time())
@@ -1680,6 +1759,9 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _pat_done(self, res: RunResult, freq):
         self.job_pat.runner = None
+        if self.is_solid:
+            self._pat_raw = res
+            res = self._port_view(res)
         self.pat = res
         dt = time.time() - self._t0.get("pat", time.time())
         fr = res.freqs[0] if res.freqs else None

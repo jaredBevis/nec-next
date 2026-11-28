@@ -228,7 +228,8 @@ class SolidPanel(QtWidgets.QWidget):
         self.ports = RowTable(PORT_COLS, NEW_ROWS["ports"])
         self.tabs.addTab(self._with_hint(self.ports, "Dir z joins copper level From to level To at (x, y). "
                                          "Dir x or y is a gap port of width Gap on copper Level, centred on (x, y). "
-                                         "Amp and Phase drive several ports together (arrays)."), "Ports")
+                                         "Amp and Phase drive several ports together (arrays); a larger phase leads, "
+                                         "and the phase is exact at the centre of the sweep."), "Ports")
         self.vias = RowTable(VIA_COLS, NEW_ROWS["vias"])
         self.tabs.addTab(self.vias, "Vias")
         self.diel = RowTable(DIEL_COLS, NEW_ROWS["dielectrics"])
