@@ -499,8 +499,10 @@ class MainWindow(QtWidgets.QMainWindow):
         a_settings = act("Settings…", self.settings_dialog)
         self.a_coupling = act("Port coupling and S-parameters (openEMS)…", self.coupling_dialog,
                               tip="S matrix of a design with several ports, with Touchstone export")
-        self.a_tune = act("Tune parameter (openEMS)…", self.tune_dialog,
-                          tip="Sweep a parameter, or move it until S11 is lowest at a target frequency")
+        self.a_tune = act("Tune variable…", self.tune_dialog,
+                          tip="Sweep one variable, or move it until S11 is lowest at a target frequency")
+        self.a_optimize = act("Optimize…", self.optimize_dialog, "Ctrl+Shift+O",
+                              "Change several variables to meet SWR, gain and front/back goals together")
         a_about = act("About", self.about)
         a_cards = act("NEC card reference", self.card_help, "Shift+F1")
         a_guide = act("User guide", self.user_guide, "F1")
@@ -543,6 +545,7 @@ class MainWindow(QtWidgets.QMainWindow):
         for a in (self.a_run, self.a_sweep, self.a_pat, a_stop):
             m.addAction(a)
         m = mb.addMenu("&Tools")
+        m.addAction(self.a_optimize)
         m.addAction(self.a_tune)
         m.addAction(self.a_coupling)
         m.addSeparator()
@@ -1210,21 +1213,58 @@ class MainWindow(QtWidgets.QMainWindow):
         self._example_name = None
         self._set_solid(d, None)
 
-    def tune_dialog(self):
-        if not self.is_solid:
-            QtWidgets.QMessageBox.information(self, "Tune parameter",
-                                              "Tuning works on openEMS designs. Open or create one first.")
-            return
-        self._solid_sim_sync()
-        from .tune_dialog import TuneDialog
+    def _opt_model(self):
+        """The current design wrapped for tuning and optimizing (either engine)."""
+        from .. import optimize as O
+        rng = (min(self.f_start.value(), self.f_stop.value()), max(self.f_start.value(), self.f_stop.value()))
+        if self.is_solid:
+            self._solid_sim_sync()
+            return O.SolidModel(self.design, lambda: self._make_engine())
+        if self.design is not None:
+            return O.BuilderModel(self.design, lambda: self._make_engine(), self._ground(), f_max=rng[1],
+                                  f_center=self.pattern_freq or self.f_pat.value() or rng[1], f_range=rng)
+        return O.DeckModel(self.editor.toPlainText(), lambda: self._make_engine(), self._ground(), rng)
 
-        def apply(var, value):
-            self.design.setdefault("variables", {})[var] = f"{value:.6g}"
+    def _opt_apply(self, model, vals: dict):
+        model.set_values(vals)
+        if self.is_solid:
             self.solid_panel.set_design(self.design)
             self._solid_changed()
-        dlg = TuneDialog(self, self.design, lambda: self._make_engine(), self.z0.value(), apply)
+        elif self.design is not None:
+            self.designer.set_design(self.design)
+            self._design_changed()
+        else:
+            self.editor.setPlainText(model.design)
+
+    def _opt_ready(self, what: str):
+        if self.is_solid or self.design is not None:
+            vs = self.design.get("variables") or []
+        else:
+            vs = Deck(self.editor.toPlainText()).variables
+        if not vs:
+            QtWidgets.QMessageBox.information(
+                self, what, "The design has no variables yet. Add some (SY cards in a NEC deck, the Variables "
+                "list in the builder, the Parameters tab for openEMS) and use them in the dimensions.")
+            return False
+        return True
+
+    def tune_dialog(self):
+        if not self._opt_ready("Tune parameter"):
+            return
+        from .tune_dialog import TuneDialog
+        model = self._opt_model()
+        dlg = TuneDialog(self, model, self.z0.value(), lambda var, value: self._opt_apply(model, {var: value}))
         dlg.show()
         self._tune_dlg = dlg
+
+    def optimize_dialog(self):
+        if not self._opt_ready("Optimize"):
+            return
+        from .optimize_dialog import OptimizeDialog
+        model = self._opt_model()
+        dlg = OptimizeDialog(self, model, self.z0.value(), lambda vals: self._opt_apply(model, vals))
+        dlg.show()
+        self._opt_dlg = dlg
 
     def coupling_dialog(self):
         if not self.is_solid:

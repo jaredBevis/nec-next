@@ -1,5 +1,5 @@
-"""Tools > Tune parameter: sweep a design parameter, or move it until the S11
-minimum sits on a target frequency.  Every step is a full openEMS run."""
+"""Tools > Tune parameter: sweep a design variable, or move it until the S11
+minimum sits on a target frequency.  Works with NEC2c and openEMS designs."""
 from __future__ import annotations
 
 import threading
@@ -7,9 +7,8 @@ from typing import Callable, List, Optional
 
 import numpy as np
 
-from ..engines.base import Engine, EngineError
-from ..ems import tune
-from ..ems.model import ModelError, evaluate_design
+from .. import optimize as O
+from ..engines.base import EngineError
 from . import theme
 from .compat import Qt, QtCore, QtWidgets, Signal
 
@@ -18,18 +17,17 @@ class TuneDialog(QtWidgets.QDialog):
     row = Signal(object)
     finished_ = Signal(str)
 
-    def __init__(self, parent, design: dict, make_engine: Callable[[], Engine], z0: float = 50.0,
+    def __init__(self, parent, model: O.Model, z0: float = 50.0,
                  apply: Optional[Callable[[str, float], None]] = None):
         super().__init__(parent)
-        self.setWindowTitle("Tune parameter (openEMS)")
+        self.setWindowTitle(f"Tune parameter ({model.kind})")
         self.resize(640, 520)
-        self.design = design
-        self.make_engine = make_engine
+        self.model = model
         self.z0 = z0
         self.apply_cb = apply
-        self.rows: List[tune.TuneRow] = []
+        self.rows: List[O.TuneRow] = []
         self._stop = False
-        self._engine: Optional[Engine] = None
+        self._engine = None
         self._thread: Optional[threading.Thread] = None
 
         lay = QtWidgets.QVBoxLayout(self)
@@ -37,26 +35,25 @@ class TuneDialog(QtWidgets.QDialog):
         lay.addLayout(f)
         self.var = QtWidgets.QComboBox()
         try:
-            syms = evaluate_design(design).symbols
-        except ModelError:
+            syms = model.values()
+        except O.OptimizeError:
             syms = {}
-        for k in (design.get("variables") or {}):
+        for k in model.variables():
             self.var.addItem(f"{k} = {syms.get(k, float('nan')):.4g}", k)
         f.addRow("Parameter", self.var)
         self.mode = QtWidgets.QComboBox()
         self.mode.addItems(["Tune: move the S11 minimum to a frequency", "Sweep: run a list of values"])
         self.mode.currentIndexChanged.connect(self._mode)
         f.addRow("Mode", self.mode)
-        s = None
         try:
-            s = evaluate_design(design)
-        except ModelError:
-            pass
+            f_lo, f_hi = model.freq_range()
+        except Exception:  # noqa: BLE001
+            f_lo, f_hi = 0.0, 0.0
         self.target = QtWidgets.QDoubleSpinBox()
         self.target.setRange(1, 100000)
         self.target.setDecimals(1)
         self.target.setSuffix(" MHz")
-        self.target.setValue(0.5 * (s.f_start + s.f_stop) if s else 2450)
+        self.target.setValue(0.5 * (f_lo + f_hi) if f_hi else 14.0)
         f.addRow("Target", self.target)
         self.lo = QtWidgets.QDoubleSpinBox()
         self.hi = QtWidgets.QDoubleSpinBox()
@@ -77,9 +74,12 @@ class TuneDialog(QtWidgets.QDialog):
         rr.setContentsMargins(0, 0, 0, 0)
         f.addRow("Values", self.range_w)
         self.var.currentIndexChanged.connect(self._var_changed)
-        hint = QtWidgets.QLabel("Each step is a full openEMS run, so use the coarse mesh while tuning and "
-                                "check the result on the normal mesh. Make parameter on the Metal tab turns an "
-                                "imported track's length into a parameter.")
+        msg = ("Each step is a full openEMS run, so use the coarse mesh while tuning and check the result on "
+               "the normal mesh. Make parameter on the Metal tab turns an imported track's length into a "
+               "parameter." if not model.fast else
+               "Each step is a NEC2c sweep over the Simulation panel's range. For several variables or goals at "
+               "once, use Tools ▸ Optimize.")
+        hint = QtWidgets.QLabel(msg)
         hint.setWordWrap(True)
         hint.setObjectName("muted")
         lay.addWidget(hint)
@@ -126,13 +126,13 @@ class TuneDialog(QtWidgets.QDialog):
         if not k:
             return
         try:
-            v = tune.current_value(self.design, k)
-        except ModelError:
+            v = self.model.values()[k]
+        except (O.OptimizeError, KeyError):
             return
         self.lo.setValue(v * 0.9)
         self.hi.setValue(v * 1.1)
 
-    def _add_row(self, r: tune.TuneRow):
+    def _add_row(self, r: O.TuneRow):
         self.rows.append(r)
         i = self.table.rowCount()
         self.table.insertRow(i)
@@ -143,7 +143,7 @@ class TuneDialog(QtWidgets.QDialog):
             it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
             self.table.setItem(i, c, it)
         target = self.target.value() if self.mode.currentIndex() == 0 else None
-        b = tune.best(self.rows, target)
+        b = O.best_row(self.rows, target)
         if b is not None:
             self.table.selectRow(self.rows.index(b))
         self.status.setText(f"{len(self.rows)} run(s) done…")
@@ -178,27 +178,30 @@ class TuneDialog(QtWidgets.QDialog):
         tune_mode = self.mode.currentIndex() == 0
         target = self.target.value()
         values = list(np.linspace(self.lo.value(), self.hi.value(), self.n.value()))
-        design = self.design
+        model = self.model
+        make = model.make_engine
 
         def factory():
-            self._engine = self.make_engine()
+            self._engine = make()
             if self._stop:
                 self._engine.cancel()
             return self._engine
 
         def work():
             err = ""
+            model.make_engine = factory
             try:
                 if tune_mode:
-                    tune.tune(design, var, target, factory, on_row=self.row.emit,
-                              cancelled=lambda: self._stop, z0=self.z0)
+                    O.tune(model, var, target, on_row=self.row.emit, cancelled=lambda: self._stop, z0=self.z0)
                 else:
-                    tune.sweep_values(design, var, values, factory, on_row=self.row.emit,
-                                      cancelled=lambda: self._stop, z0=self.z0)
-            except (EngineError, ModelError) as e:
+                    O.tune_sweep(model, var, values, on_row=self.row.emit, cancelled=lambda: self._stop,
+                                 z0=self.z0)
+            except (EngineError, O.OptimizeError) as e:
                 err = "Stopped." if self._stop else str(e)
             except Exception as e:  # noqa: BLE001
                 err = f"{type(e).__name__}: {e}"
+            finally:
+                model.make_engine = make
             try:
                 self.finished_.emit(err)
             except RuntimeError:

@@ -111,6 +111,15 @@ The **Simulation** panel under the list controls the runs.
 
 **F5** runs the sweep and the pattern, **F7** only the sweep, **F8** only the pattern, and **Esc** stops. nec2c runs in the background, so the window never freezes. Simulation settings are saved in the `.nnx` file.
 
+### Tuning and optimizing
+
+Both work on builder designs (the Variables list), raw NEC decks (their `SY` variables) and openEMS designs (the Parameters tab), with the ground and Z₀ set in the Simulation panel.
+
+- *Tools ▸ Tune variable…* changes one variable: either over a list of values, showing where the S11 minimum lands for each, or until the S11 minimum sits on a target frequency (usually three to five runs).
+- *Tools ▸ Optimize…* (Ctrl+Shift+O) changes several variables at once, each between limits you set, to meet a list of goals together: **SWR at most** a target across a band (add one per band for a multiband antenna), **gain at least** and **front/back at least** at a frequency. Each goal has a weight. It stops when every goal is met, when it stops improving, or at the run limit, and shows each goal's result as it goes. **Use best values** writes them into the design.
+
+For example, a 20/15 m fan dipole with goals "SWR ≤ 2 from 14.0 to 14.35 MHz" and "SWR ≤ 2 from 21.0 to 21.45 MHz", changing both arm lengths and their spacing, meets both in a few seconds. A NEC2c run takes milliseconds, so a few hundred runs is fine; with openEMS keep to the coarse mesh, a few variables and a small run limit.
+
 ## 5. Reading the results
 
 - **Tiles:** frequency, feed impedance, SWR (green below 1.5, amber below 2.5), max gain with its direction, front/back, take-off angle and efficiency.
@@ -270,7 +279,7 @@ KiCad tracks have round ends, so a track reaches half its width past each end po
 
 ### Tuning a parameter
 
-On the Metal tab, select a rectangle (imported straight tracks and rectangular pads are rectangles) and press **Make parameter…** to turn its length along x or y into a parameter, keeping one end where it is. *Tools ▸ Tune parameter (openEMS)…* then either sweeps a parameter over a list of values or moves it until the S11 minimum sits on a target frequency (usually three or four runs), and **Use selected value** puts the result into the design. Changes are not written back to the KiCad board yet; the design's notes give the KiCad origin so the new length can be entered there by hand.
+On the Metal tab, select a rectangle (imported straight tracks and rectangular pads are rectangles) and press **Make parameter…** to turn its length along x or y into a parameter, keeping one end where it is. *Tools ▸ Tune variable…* then either sweeps a parameter over a list of values or moves it until the S11 minimum sits on a target frequency (usually three or four runs), and **Use selected value** puts the result into the design. Changes are not written back to the KiCad board yet; the design's notes give the KiCad origin so the new length can be entered there by hand.
 
 ### Several ports and phased arrays
 
@@ -299,4 +308,4 @@ NEC-2 itself was developed at Lawrence Livermore National Laboratory, and nec2c 
 
 ## Not built yet
 
-An optimizer (like 4NEC2's optimizer and sweeper over variables), near-field plots, comparing several models at once, and a one-file Windows build.
+Near-field plots, comparing several models at once, and a one-file Windows build.

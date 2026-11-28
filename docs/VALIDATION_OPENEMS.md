@@ -47,10 +47,17 @@ Run each example from *File ▸ Examples ▸ openEMS designs* on the **normal** 
 ## 5. Tuning
 
 - [ ] On an imported antenna, Metal tab ▸ select the radiator rectangle ▸ **Make parameter…** (keep the fed end fixed). The geometry should not move.
-- [ ] *Tools ▸ Tune parameter*: tune to your target. Container: 2357 → 2451 MHz in three runs. **Use selected value** applies it.
+- [ ] *Tools ▸ Tune variable*: tune to your target. Container: 2357 → 2451 MHz in three runs. **Use selected value** applies it.
 - [ ] Re-run the tuned value on the normal mesh and compare.
 
-## 6. Arrays
+## 6. NEC2c tuning and optimizing
+
+- [ ] Open *03 Yagi 3-element 20m*, *Tools ▸ Optimize*: tick refl, de, dir, s1, s2; goals SWR ≤ 1.5 over 14.0–14.35, gain ≥ 12.5 dBi and F/B ≥ 20 dB at 14.175 over average ground. Container: 150 runs, SWR and F/B met, gain 12.47 dBi. **Use best values** and check the design re-runs with those numbers.
+- [ ] A multiband antenna of your own (fan dipole, trap dipole, EFHW): one SWR goal per band.
+- [ ] *Tools ▸ Tune variable* on a raw `.nec` deck with SY variables: the SY line is rewritten, the rest of the deck untouched.
+- [ ] Compare a result with 4NEC2's optimizer on the same model if you have one handy.
+
+## 7. Arrays
 
 - [ ] Two-patch array: change `dphi` to 90 and −90; the beam should swing to opposite sides. **Show port** switches the tiles between the two active impedances.
 - [ ] *Tools ▸ Port coupling*: S12 = S21, Touchstone `.s2p` opens in your VNA or RF tool of choice.
@@ -61,4 +68,5 @@ Run each example from *File ▸ Examples ▸ openEMS designs* on the **normal** 
 - Vias are written as a PEC box round a mesh line through the via centre (a thin cylinder could miss the mesh entirely).
 - Imported KiCad tracks keep their round ends as square ends half a track width past each end point.
 - A port's phase is a time delay, exact at the sweep centre; a larger phase leads.
-- Not done yet: writing tuned values back into the KiCad board, an optimizer over several parameters, far-field superposition from per-port runs.
+- Optimizer cost: weighted squared shortfall (SWR excess over target as a fraction, 3 dB of gain or F/B shortfall counting like SWR at twice its target). It is 0 once every goal is met, so it stops there rather than keep improving; set targets as ambitious as you want.
+- Not done yet: writing tuned values back into the KiCad board, far-field superposition from per-port runs.
