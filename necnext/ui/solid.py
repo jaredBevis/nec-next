@@ -10,15 +10,16 @@ import json
 from typing import Callable, List, Optional, Sequence, Tuple
 
 from ..ems import mesh as meshmod
-from ..ems.model import MESH_LEVELS, SUBSTRATES, ModelError, evaluate_design
+from ..ems.model import MESH_LEVELS, SUBSTRATES, ModelError, evaluate_design, parameterize
 from . import theme
 from .compat import Qt, QtCore, QtWidgets, Signal
+from .compat import exec_ as _exec
 
 # (key, header, width) per table; "points" is a list of [x, y] shown as "x,y; x,y"
 LAYER_COLS = [("name", "Name", 110), ("thickness", "Thickness (mm)", 90), ("eps_r", "εr", 60),
               ("tan_d", "tan δ", 60)]
 METAL_COLS = [("name", "Name", 100), ("level", "Level", 44), ("shape", "Shape", 64), ("x", "x", 60),
-              ("y", "y", 60), ("w", "w (rect)", 60), ("l", "l (rect)", 60), ("width", "Width (track)", 70),
+              ("y", "y", 60), ("w", "w (rect)", 60), ("l", "l (rect)", 60), ("anchor", "Anchor", 50), ("width", "Width (track)", 70),
               ("points", "Points (x,y; …)", 200)]
 PORT_COLS = [("name", "Name", 80), ("dir", "Dir", 36), ("x", "x", 60), ("y", "y", 60), ("from", "From", 40),
              ("to", "To", 40), ("level", "Level", 40), ("gap", "Gap", 50), ("R", "R (Ω)", 50),
@@ -220,9 +221,10 @@ class SolidPanel(QtWidgets.QWidget):
         self.tabs.addTab(lw, "Board")
 
         self.metals = RowTable(METAL_COLS, NEW_ROWS["metals"])
-        self.tabs.addTab(self._with_hint(self.metals, "Shape is rect (x, y = centre; w, l), polygon (Points) "
-                                         "or track (Points and Width). Metal is a zero-thickness perfect "
-                                         "conductor."), "Metal")
+        self.tabs.addTab(self._with_hint(self.metals, "Shape is rect (x, y = centre, or the side or corner named in Anchor: "
+                                         "w, e, s, n, sw, se, nw, ne; w, l), polygon (Points) or track (Points "
+                                         "and Width). Metal is a zero-thickness perfect conductor. Make parameter "
+                                         "turns a length into a tunable parameter."), "Metal")
         self.ports = RowTable(PORT_COLS, NEW_ROWS["ports"])
         self.tabs.addTab(self._with_hint(self.ports, "Dir z joins copper level From to level To at (x, y). "
                                          "Dir x or y is a gap port of width Gap on copper Level, centred on (x, y). "
@@ -234,6 +236,11 @@ class SolidPanel(QtWidgets.QWidget):
                                          "bottom at z."), "Dielectrics")
         for t in (self.layers, self.metals, self.ports, self.vias, self.diel):
             t.changed.connect(self._changed)
+        b_par = QtWidgets.QPushButton("Make parameter…")
+        b_par.setToolTip("Turn the selected rectangle's length into a parameter you can tune, "
+                         "keeping one end where it is")
+        b_par.clicked.connect(self._make_parameter)
+        self.metals.extra_bar.insertWidget(3, b_par)
 
         # run settings
         sw = QtWidgets.QWidget()
@@ -344,7 +351,8 @@ class SolidPanel(QtWidgets.QWidget):
     def _board_changed(self):
         if self.design is None:
             return
-        self.design["board"] = {"width": self.board_w.text().strip(), "length": self.board_l.text().strip()}
+        self.design.setdefault("board", {}).update({"width": self.board_w.text().strip(),
+                                                    "length": self.board_l.text().strip()})
         self._changed()
 
     def _apply_preset(self, idx):
@@ -373,6 +381,61 @@ class SolidPanel(QtWidgets.QWidget):
             if k and k.text().strip():
                 items.append((k.text().strip(), v.text().strip() if v else "0"))
         self.design["variables"] = dict(items)
+        self._changed()
+
+    def _make_parameter(self):
+        r = self.metals.table.currentRow()
+        rows = self.design.get("metals") if self.design else None
+        if not rows or not 0 <= r < len(rows):
+            QtWidgets.QMessageBox.information(self, "Make parameter", "Select a metal row first.")
+            return
+        m = rows[r]
+        if m.get("shape", "rect") != "rect":
+            QtWidgets.QMessageBox.information(
+                self, "Make parameter", "Only rectangles can be parameterized. Imported straight tracks and "
+                "rectangular pads are rectangles; for a polygon, redraw it as rectangles or a track.")
+            return
+        dlg = QtWidgets.QDialog(self)
+        dlg.setWindowTitle(f"Make parameter: {m.get('name', '')}")
+        f = QtWidgets.QFormLayout(dlg)
+        which = QtWidgets.QComboBox()
+        which.addItems(["Length along x (w)", "Length along y (l)"])
+        keep = QtWidgets.QComboBox()
+        name = QtWidgets.QLineEdit()
+
+        def fill():
+            keep.clear()
+            if which.currentIndex() == 0:
+                keep.addItems(["West (left) end", "East (right) end", "Centre"])
+            else:
+                keep.addItems(["South (bottom) end", "North (top) end", "Centre"])
+            base = "".join(ch for ch in (m.get("name") or "p").title() if ch.isalnum())[:10] or "p"
+            n, cand = 1, f"{base}_{'w' if which.currentIndex() == 0 else 'l'}"
+            while cand in (self.design.get("variables") or {}):
+                n += 1
+                cand = f"{base}_{'w' if which.currentIndex() == 0 else 'l'}{n}"
+            name.setText(cand)
+        which.currentIndexChanged.connect(fill)
+        fill()
+        f.addRow("Length", which)
+        f.addRow("Keep fixed", keep)
+        f.addRow("Parameter name", name)
+        bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Ok |
+                                        QtWidgets.QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        f.addRow(bb)
+        if not _exec(dlg):
+            return
+        field_ = "w" if which.currentIndex() == 0 else "l"
+        k = (("w", "e", "c") if field_ == "w" else ("s", "n", "c"))[keep.currentIndex()]
+        try:
+            parameterize(self.design, r, field_, k, name.text().strip())
+        except ModelError as e:
+            QtWidgets.QMessageBox.warning(self, "Make parameter", str(e))
+            return
+        self.metals.load(rows)
+        self.tabs.setCurrentIndex(0)
         self._changed()
 
     def _var_add(self):

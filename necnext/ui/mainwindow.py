@@ -488,6 +488,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.a_pat = act("Pattern", self.run_pattern, "F8", "Far-field pattern at the selected frequency (F8)")
         a_stop = act("Stop", self.stop, "Esc")
         a_settings = act("Settings…", self.settings_dialog)
+        self.a_tune = act("Tune parameter (openEMS)…", self.tune_dialog,
+                          tip="Sweep a parameter, or move it until S11 is lowest at a target frequency")
         a_about = act("About", self.about)
         a_cards = act("NEC card reference", self.card_help, "Shift+F1")
         a_guide = act("User guide", self.user_guide, "F1")
@@ -530,6 +532,8 @@ class MainWindow(QtWidgets.QMainWindow):
         for a in (self.a_run, self.a_sweep, self.a_pat, a_stop):
             m.addAction(a)
         m = mb.addMenu("&Tools")
+        m.addAction(self.a_tune)
+        m.addSeparator()
         m.addAction(a_settings)
         m = mb.addMenu("&Help")
         m.addAction(a_guide)
@@ -1186,6 +1190,22 @@ class MainWindow(QtWidgets.QMainWindow):
         d = fn(**kw)
         self._example_name = None
         self._set_solid(d, None)
+
+    def tune_dialog(self):
+        if not self.is_solid:
+            QtWidgets.QMessageBox.information(self, "Tune parameter",
+                                              "Tuning works on openEMS designs. Open or create one first.")
+            return
+        self._solid_sim_sync()
+        from .tune_dialog import TuneDialog
+
+        def apply(var, value):
+            self.design.setdefault("variables", {})[var] = f"{value:.6g}"
+            self.solid_panel.set_design(self.design)
+            self._solid_changed()
+        dlg = TuneDialog(self, self.design, lambda: self._make_engine(), self.z0.value(), apply)
+        dlg.show()
+        self._tune_dlg = dlg
 
     def import_kicad(self):
         if not self.advanced:

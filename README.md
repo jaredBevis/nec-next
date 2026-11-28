@@ -268,6 +268,10 @@ The design panel has tabs for parameters (variables with units such as `mm` or `
 
 KiCad tracks have round ends, so a track reaches half its width past each end point. The importer keeps that copper, so an imported antenna can resonate a few percent lower than a hand-entered one with square ends.
 
+### Tuning a parameter
+
+On the Metal tab, select a rectangle (imported straight tracks and rectangular pads are rectangles) and press **Make parameter…** to turn its length along x or y into a parameter, keeping one end where it is. *Tools ▸ Tune parameter (openEMS)…* then either sweeps a parameter over a list of values or moves it until the S11 minimum sits on a target frequency (usually three or four runs), and **Use selected value** puts the result into the design. Changes are not written back to the KiCad board yet; the design's notes give the KiCad origin so the new length can be entered there by hand.
+
 An FDTD run takes seconds to minutes rather than milliseconds. Start with the *Coarse* mesh while tuning, then confirm with *Normal* or *Fine*.
 
 ## 11. License

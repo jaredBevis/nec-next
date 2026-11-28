@@ -7,7 +7,7 @@ A solid design is a JSON document (saved as .nnx with ``"kind": "solid"``)::
       "variables": {"W": "38", "L": "29.5", "h": "1.6"},
       "board":  {"width": "60", "length": "60"},           # substrate size, centred on 0,0
       "layers": [{"name": "FR-4", "thickness": "h", "eps_r": "4.3", "tan_d": "0.02"}],
-      "metals": [{"name": "Ground", "level": 0, "shape": "rect", "x": "0", "y": "0",
+      "metals": [{"name": "Ground", "level": 0, "shape": "rect", "x": "0", "y": "0",   # x, y = centre
                   "w": "60", "l": "60"},
                  {"name": "Patch", "level": 1, "shape": "rect", "x": "0", "y": "0", "w": "W", "l": "L"},
                  {"name": "Trace", "level": 1, "shape": "polygon", "points": [["0","0"], ["1","0"], ...]},
@@ -19,6 +19,9 @@ A solid design is a JSON document (saved as .nnx with ``"kind": "solid"``)::
       "sim":    {"f_start": "1500", "f_stop": "3500", "mesh": "normal",
                  "boundary": "MUR", "end_db": "-40", "max_steps": "60000"}
     }
+
+A rect may give ``"anchor"`` (w, e, s, n, sw, se, nw, ne): then (x, y) is that
+side or corner instead of the centre, so it stays put when w or l changes.
 
 Lengths are millimetres; a unit suffix (``1.6mm``, ``0.5in``, ``2cm``) converts.
 Frequencies are MHz.  Copper *levels* are the interfaces of the layer stack:
@@ -54,6 +57,10 @@ SUBSTRATES = {
 SIM_DEFAULTS = {"f_start": "1000", "f_stop": "3000", "mesh": "normal", "boundary": "MUR",
                 "end_db": "-40", "max_steps": "60000"}
 MESH_LEVELS = {"coarse": 15, "normal": 20, "fine": 30}   # cells per wavelength
+
+
+# where (x, y) sits on a rectangle: centre, a side (west/east/south/north) or a corner
+ANCHORS = ("c", "w", "e", "s", "n", "sw", "se", "nw", "ne")
 
 
 class ModelError(Exception):
@@ -291,6 +298,12 @@ def evaluate_design(design: dict) -> Solid:
             w, ln = E(m.get("w"), f"{nm} width"), E(m.get("l"), f"{nm} length")
             if w <= 0 or ln <= 0:
                 raise ModelError(f"{nm}: width and length must be positive")
+            anchor = str(m.get("anchor") or "c").lower()
+            if anchor not in ANCHORS:
+                raise ModelError(f"{nm}: anchor must be one of {', '.join(ANCHORS)}")
+            # (x, y) is the anchor point: a side or corner stays put when w or l changes
+            cx += w / 2 if "w" in anchor else -w / 2 if "e" in anchor else 0.0
+            cy += ln / 2 if "s" in anchor else -ln / 2 if "n" in anchor else 0.0
             r = (cx - w / 2, cy - ln / 2, cx + w / 2, cy + ln / 2)
             pts = [(r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])]
             metals.append(Metal(nm, zz, pts, r, cond))
@@ -402,6 +415,61 @@ def evaluate_design(design: dict) -> Solid:
     return Solid(design.get("name", "Solid design"), board, layers, metals, vias, ports, f0, f1,
                  mesh, bc, E(s.get("end_db"), "End criterion", -40), int(E(s.get("max_steps"), "Max steps", 60000)),
                  syms, blocks)
+
+
+def parameterize(design: dict, index: int, field_: str, keep: str, name: str) -> None:
+    """Turn the length ``field_`` ("w" along x or "l" along y) of rect metal ``index``
+    into a new variable ``name``, keeping one end (``keep``: "w"/"e"/"c" for w,
+    "s"/"n"/"c" for l) where it is.  Used to tune imported features."""
+    m = design["metals"][index]
+    if m.get("shape", "rect") != "rect":
+        raise ModelError("Only rectangles can be parameterized (imported straight tracks and pads are rectangles).")
+    if field_ not in ("w", "l"):
+        raise ModelError("Choose the length along x (w) or along y (l).")
+    if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", name or ""):
+        raise ModelError("A parameter name starts with a letter and has only letters, digits and _.")
+    vs = design.setdefault("variables", {})
+    if name in vs:
+        raise ModelError(f"There is already a parameter called {name}.")
+    syms = _symbols(design)
+
+    def num(v):
+        try:
+            return evaluate(_mm_expr(v), syms)
+        except DeckError as e:
+            raise ModelError(str(e)) from None
+    x, y, w, ln = num(m.get("x", "0")), num(m.get("y", "0")), num(m["w"]), num(m["l"])
+    a = str(m.get("anchor") or "c").lower()
+    cx = x + (w / 2 if "w" in a else -w / 2 if "e" in a else 0.0)
+    cy = y + (ln / 2 if "s" in a else -ln / 2 if "n" in a else 0.0)
+    ax = "w" if "w" in a else "e" if "e" in a else ""
+    ay = "s" if "s" in a else "n" if "n" in a else ""
+    if field_ == "w":
+        if keep not in ("w", "e", "c"):
+            raise ModelError("Keep the west end (w), the east end (e) or the centre (c).")
+        ax = "" if keep == "c" else keep
+        m["x"] = _num(cx - w / 2 if ax == "w" else cx + w / 2 if ax == "e" else cx)
+        vs[name] = _num(w)
+    else:
+        if keep not in ("s", "n", "c"):
+            raise ModelError("Keep the south end (s), the north end (n) or the centre (c).")
+        ay = "" if keep == "c" else keep
+        m["y"] = _num(cy - ln / 2 if ay == "s" else cy + ln / 2 if ay == "n" else cy)
+        vs[name] = _num(ln)
+    if ax == "w" and "w" not in a or ax == "e" and "e" not in a or ax == "" and ("w" in a or "e" in a):
+        m["x"] = _num(cx - w / 2 if ax == "w" else cx + w / 2 if ax == "e" else cx)
+    if ay == "s" and "s" not in a or ay == "n" and "n" not in a or ay == "" and ("s" in a or "n" in a):
+        m["y"] = _num(cy - ln / 2 if ay == "s" else cy + ln / 2 if ay == "n" else cy)
+    anchor = ay + ax
+    if anchor:
+        m["anchor"] = anchor
+    else:
+        m.pop("anchor", None)
+    m[field_] = name
+
+
+def _num(v: float) -> str:
+    return f"{v:.4f}".rstrip("0").rstrip(".") if abs(v) > 5e-5 else "0"
 
 
 def save(design: dict, path: str) -> None:

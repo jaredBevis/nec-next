@@ -137,7 +137,7 @@ def test_imported_ifa_runs():
     r = EmsEngine().sweep(d, SweepRequest(1715, 3185, 101))
     s11 = np.array([abs((f.z - 50) / (f.z + 50)) for f in r.freqs])
     k = int(np.argmin(s11))
-    # the template resonates at 2.53 GHz; KiCad's round track ends make the arm
-    # about 0.5 mm longer, which pulls it down to about 2.35 GHz
-    assert 2250 < r.freqs[k].freq < 2450
+    # the arm is 20.7 mm with KiCad's round ends (the template's 19.7 mm flat-ended arm
+    # tunes to 2.45 GHz); this board resonates near 2.36 GHz
+    assert 2300 < r.freqs[k].freq < 2420
     assert 20 * np.log10(s11[k]) < -10
