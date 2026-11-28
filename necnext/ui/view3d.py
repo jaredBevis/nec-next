@@ -63,7 +63,7 @@ def strip_sources(geom: Geometry, deck: Optional[Deck], currents=None):
     if not hidden or geom is None:
         return geom, currents
     keep = [i for i, s in enumerate(geom.segments) if s.tag not in hidden]
-    g = Geometry([geom.segments[i] for i in keep], list(geom.patches))
+    g = Geometry([geom.segments[i] for i in keep], list(geom.patches), list(geom.solids))
     if currents is not None and len(currents) == len(geom.segments):
         currents = np.asarray(currents)[keep]
     return g, currents
@@ -102,6 +102,71 @@ def markers(geom: Geometry, deck: Optional[Deck]):
             if a is not None and b is not None:
                 tls.append((mid(a), mid(b)))
     return feeds, loads, tls
+
+
+# ------------------------------------------------------------------ solids (openEMS designs)
+COPPER = (0.86, 0.56, 0.27, 0.95)
+SUBSTRATE = (0.20, 0.62, 0.40, 0.28)
+PORT = (0.97, 0.36, 0.36, 1.0)
+
+
+def triangulate(pts2: np.ndarray) -> List[Tuple[int, int, int]]:
+    """Ear-clipping triangulation of a simple polygon (indices into pts2)."""
+    n = len(pts2)
+    if n < 3:
+        return []
+    idx = list(range(n))
+    area = 0.5 * sum(pts2[i, 0] * pts2[(i + 1) % n, 1] - pts2[(i + 1) % n, 0] * pts2[i, 1] for i in range(n))
+    if area < 0:
+        idx.reverse()
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    tris = []
+    guard = 0
+    while len(idx) > 3 and guard < 10 * n:
+        guard += 1
+        m = len(idx)
+        for k in range(m):
+            i0, i1, i2 = idx[(k - 1) % m], idx[k], idx[(k + 1) % m]
+            a, b, c = pts2[i0], pts2[i1], pts2[i2]
+            if cross(a, b, c) <= 1e-18:
+                continue
+            ok = True
+            for j in idx:
+                if j in (i0, i1, i2):
+                    continue
+                p = pts2[j]
+                if cross(a, b, p) >= 0 and cross(b, c, p) >= 0 and cross(c, a, p) >= 0:
+                    ok = False
+                    break
+            if ok:
+                tris.append((i0, i1, i2))
+                idx.pop(k)
+                break
+        else:
+            break
+    if len(idx) == 3:
+        tris.append(tuple(idx))
+    return tris
+
+
+def box_faces(p1, p2):
+    """Vertices and quad faces of an axis-aligned box."""
+    (x0, y0, z0), (x1, y1, z1) = p1, p2
+    v = np.array([[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0],
+                  [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]], float)
+    quads = [(0, 1, 2, 3), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)]
+    return v, quads
+
+
+def solid_points(geom: Optional[Geometry]) -> List[np.ndarray]:
+    pts = []
+    for so in (geom.solids if geom else []):
+        pts += [np.asarray(p, float) for p in so.get("points", [])]
+        pts += [np.asarray(so[k], float) for k in ("p1", "p2") if k in so]
+    return pts
 
 
 def pattern_mesh(p: Pattern, scale: float, floor_db: float = 40.0):
@@ -189,14 +254,17 @@ class _Base:
         self.highlight: Optional[int] = None
         self.highlight_segs = None     # list of (tag, seg) to emphasise
 
+    def _has_geom(self) -> bool:
+        return bool(self.geom and (self.geom.segments or self.geom.patches or self.geom.solids))
+
     def span(self) -> float:
-        if not self.geom or not (self.geom.segments or self.geom.patches):
+        if not self._has_geom():
             return 1.0
         lo, hi = self.geom.bounds()
         return float(max(np.max(hi - lo), 1e-3))
 
     def centre(self) -> np.ndarray:
-        if not self.geom or not (self.geom.segments or self.geom.patches):
+        if not self._has_geom():
             return np.zeros(3)
         lo, hi = self.geom.bounds()
         return (lo + hi) / 2
@@ -335,6 +403,7 @@ if HAVE_GL:
                                   color=(0.6, 0.65, 0.75, 0.6), glOptions="translucent", drawEdges=True,
                                   edgeColor=(0.8, 0.85, 0.9, 1))
                 self._add(m)
+            self._gl_solids()
             feeds, loads, tls = markers(self.geom, self.deck)
             if feeds:
                 self._add(gl.GLScatterPlotItem(pos=np.array(feeds), size=16, color=(0.97, 0.36, 0.36, 1), pxMode=True))
@@ -375,6 +444,33 @@ if HAVE_GL:
             self.legend.raise_()
             if not self._fitted:
                 self.reset_camera()
+
+        def _gl_solids(self):
+            ports = []
+            for so in self.geom.solids:
+                k = so["kind"]
+                if k == "box":
+                    v, quads = box_faces(so["p1"], so["p2"])
+                    faces = np.array([[q[0], q[1], q[2]] for q in quads] + [[q[0], q[2], q[3]] for q in quads])
+                    self._add(gl.GLMeshItem(vertexes=v, faces=faces, color=SUBSTRATE, glOptions="translucent",
+                                            drawEdges=True, edgeColor=(0.35, 0.85, 0.55, 0.6)))
+                elif k == "sheet":
+                    v = np.array(so["points"], float)
+                    tris = triangulate(v[:, :2])
+                    if tris:
+                        self._add(gl.GLMeshItem(vertexes=v, faces=np.array(tris), color=COPPER,
+                                                glOptions="translucent", drawEdges=False))
+                        loop = np.vstack([v, v[:1]])
+                        self._add(gl.GLLinePlotItem(pos=loop, color=(1, 0.75, 0.45, 1), width=1.5,
+                                                    antialias=True))
+                elif k == "via":
+                    self._add(gl.GLLinePlotItem(pos=np.array([so["p1"], so["p2"]]), color=COPPER, width=3))
+                elif k == "port":
+                    a, b = np.array(so["p1"]), np.array(so["p2"])
+                    self._add(gl.GLLinePlotItem(pos=np.array([a, b]), color=PORT, width=3))
+                    ports.append((a + b) / 2)
+            if ports:
+                self._add(gl.GLScatterPlotItem(pos=np.array(ports), size=14, color=PORT, pxMode=True))
 
         def reset_camera(self):
             span = self.span()
@@ -556,6 +652,7 @@ class PainterAntennaView(QtWidgets.QWidget, _Base):
             qp.setPen(QtGui.QPen(QtGui.QColor(200, 210, 225), 1))
             qp.setBrush(QtGui.QColor(150, 165, 190, 120))
             qp.drawPolygon(poly)
+        self._paint_solids(qp)
         qp.setBrush(Qt.BrushStyle.NoBrush)
         feeds, loads, tls = markers(self.geom, self.deck)
         for a, b in tls:
@@ -590,6 +687,42 @@ class PainterAntennaView(QtWidgets.QWidget, _Base):
             qp.drawText(QtCore.QPointF(x[1] + ox + 3, y[1] + oy - 3), lbl)
         del o
         qp.end()
+
+    def _paint_solids(self, qp):
+        if not self.geom.solids:
+            return
+        items = []      # (depth, polygon points, pen, brush)
+        rgba = lambda c: QtGui.QColor.fromRgbF(*c)  # noqa: E731
+        ports = []
+        for so in self.geom.solids:
+            k = so["kind"]
+            if k == "box":
+                v, quads = box_faces(so["p1"], so["p2"])
+                x, y, d = self._proj(v)
+                for q in quads:
+                    items.append((float(np.mean(d[list(q)])), [(x[i], y[i]) for i in q],
+                                  QtGui.QPen(QtGui.QColor(90, 215, 140, 120), 1), rgba(SUBSTRATE)))
+            elif k == "sheet":
+                v = np.array(so["points"], float)
+                x, y, d = self._proj(v)
+                items.append((float(np.mean(d)) + 1e-9, list(zip(x, y)),
+                              QtGui.QPen(QtGui.QColor(255, 190, 115), 1.2), rgba(COPPER)))
+            elif k == "via":
+                x, y, d = self._proj(np.array([so["p1"], so["p2"]]))
+                qp.setPen(QtGui.QPen(rgba(COPPER), 3))
+                qp.drawLine(QtCore.QPointF(x[0], y[0]), QtCore.QPointF(x[1], y[1]))
+            elif k == "port":
+                ports.append((np.array(so["p1"]) + np.array(so["p2"])) / 2)
+        for _d, pts, pen, brush in sorted(items, key=lambda t: t[0]):
+            qp.setPen(pen)
+            qp.setBrush(brush)
+            qp.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(px, py) for px, py in pts]))
+        if ports:
+            x, y, _ = self._proj(np.array(ports))
+            qp.setPen(QtGui.QPen(QtGui.QColor("#0b0f14"), 1.5))
+            qp.setBrush(rgba(PORT))
+            for k in range(len(x)):
+                qp.drawEllipse(QtCore.QPointF(x[k], y[k]), 7, 7)
 
     def mousePressEvent(self, ev):
         self._drag = (event_pos(ev), ev.buttons(), self.yaw, self.pitch, QtCore.QPointF(self.pan))
