@@ -41,6 +41,7 @@ class SweepRequest:
     with_gain: bool = False          # also compute a coarse pattern per frequency
     gain_step: float = 10.0          # degrees
     ground: object = None            # engine-specific ground description
+    pattern_freq: Optional[float] = None   # broadband engines: also compute the pattern here (MHz)
 
 
 @dataclass
@@ -48,6 +49,7 @@ class PatternRequest:
     freq: float                      # MHz
     step: float = 5.0                # degrees
     ground: object = None
+    f_range: Optional[Tuple[float, float]] = None   # broadband engines: the sweep range to simulate
 
 
 class Engine:
