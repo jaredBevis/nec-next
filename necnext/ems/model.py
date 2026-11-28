@@ -61,7 +61,7 @@ class ModelError(Exception):
 
 
 def new_solid(name: str = "New solid design") -> dict:
-    return {"kind": "solid", "name": name, "variables": {},
+    return {"format": "necnext-design", "kind": "solid", "name": name, "variables": {},
             "board": {"width": "60", "length": "60"},
             "layers": [{"name": "FR-4", "thickness": "1.6", "eps_r": "4.3", "tan_d": "0.02"}],
             "metals": [], "vias": [], "ports": [], "sim": dict(SIM_DEFAULTS)}
@@ -114,14 +114,34 @@ class Via:
 
 @dataclass
 class Port:
+    """Lumped port from ``a`` to ``b`` (mm) along one axis ``ny`` (0 x, 1 y, 2 z)."""
     name: str
-    x: float
-    y: float
-    z0: float
-    z1: float
+    a: Tuple[float, float, float]
+    b: Tuple[float, float, float]
+    ny: int
     R: float
     amplitude: float = 1.0
     phase: float = 0.0      # degrees
+
+    @property
+    def x(self):
+        return self.a[0]
+
+    @property
+    def y(self):
+        return self.a[1]
+
+
+@dataclass
+class Block:
+    """A dielectric volume (box or z-axis cylinder), mm."""
+    name: str
+    shape: str              # "box" | "cylinder"
+    p0: Tuple[float, float, float]
+    p1: Tuple[float, float, float]
+    radius: float
+    eps_r: float
+    tan_d: float
 
 
 @dataclass
@@ -140,6 +160,7 @@ class Solid:
     end_db: float = -40.0
     max_steps: int = 60000
     symbols: Dict[str, float] = field(default_factory=dict)
+    blocks: List[Block] = field(default_factory=list)
 
     engine_name = "openEMS"
 
@@ -150,15 +171,28 @@ class Solid:
 
     @property
     def eps_max(self) -> float:
-        return max([1.0] + [l.eps_r for l in self.layers])
+        return max([1.0] + [l.eps_r for l in self.layers] + [b.eps_r for b in self.blocks])
 
     def bounds(self):
-        xs = [self.board[0], self.board[2]]
-        ys = [self.board[1], self.board[3]]
+        xs, ys, zs = [], [], list(self.levels)
+        if self.layers:
+            xs += [self.board[0], self.board[2]]
+            ys += [self.board[1], self.board[3]]
         for m in self.metals:
             xs += [p[0] for p in m.points]
             ys += [p[1] for p in m.points]
-        zs = self.levels
+            zs.append(m.z)
+        for b in self.blocks:
+            xs += [b.p0[0], b.p1[0]]
+            ys += [b.p0[1], b.p1[1]]
+            zs += [b.p0[2], b.p1[2]]
+        for p in self.ports:
+            for q in (p.a, p.b):
+                xs.append(q[0])
+                ys.append(q[1])
+                zs.append(q[2])
+        if not xs:
+            xs, ys = [0.0], [0.0]
         return (min(xs), min(ys), min(zs)), (max(xs), max(ys), max(zs))
 
 
@@ -214,11 +248,14 @@ def evaluate_design(design: dict) -> Solid:
             raise ModelError(f"{where}: {e}") from None
 
     b = design.get("board") or {}
-    bw, bl = E(b.get("width"), "Board width"), E(b.get("length"), "Board length")
-    bx, by = E(b.get("x"), "Board x", 0), E(b.get("y"), "Board y", 0)
-    if bw <= 0 or bl <= 0:
-        raise ModelError("Board width and length must be positive")
-    board = (bx - bw / 2, by - bl / 2, bx + bw / 2, by + bl / 2)
+    if design.get("layers"):
+        bw, bl = E(b.get("width"), "Board width"), E(b.get("length"), "Board length")
+        bx, by = E(b.get("x"), "Board x", 0), E(b.get("y"), "Board y", 0)
+        if bw <= 0 or bl <= 0:
+            raise ModelError("Board width and length must be positive")
+        board = (bx - bw / 2, by - bl / 2, bx + bw / 2, by + bl / 2)
+    else:
+        board = (0.0, 0.0, 0.0, 0.0)
 
     layers, z = [], 0.0
     for i, l in enumerate(design.get("layers") or []):
@@ -287,21 +324,67 @@ def evaluate_design(design: dict) -> Solid:
     vias = []
     for i, v in enumerate(design.get("vias") or []):
         where = f"Via {i + 1}"
-        za, zb = sorted((level(v.get("from", 0), where), level(v.get("to", len(levels) - 1), where)))
+        if v.get("z0") not in (None, "") and v.get("z1") not in (None, ""):
+            za, zb = sorted((E(v["z0"], where + " z0"), E(v["z1"], where + " z1")))
+        else:
+            za, zb = sorted((level(v.get("from", 0), where), level(v.get("to", len(levels) - 1), where)))
         vias.append(Via(E(v.get("x"), where + " x"), E(v.get("y"), where + " y"), za, zb,
                         E(v.get("diameter"), where + " diameter", 0.6) / 2))
+
+    blocks = []
+    for i, bk in enumerate(design.get("dielectrics") or []):
+        nm = bk.get("name") or f"Dielectric {i + 1}"
+        shape = bk.get("shape", "box")
+        cx, cy, z0 = E(bk.get("x"), f"{nm} x", 0), E(bk.get("y"), f"{nm} y", 0), E(bk.get("z"), f"{nm} z", 0)
+        h = E(bk.get("h"), f"{nm} height")
+        er = E(bk.get("eps_r"), f"{nm} eps_r", 1.0)
+        td = E(bk.get("tan_d"), f"{nm} loss tangent", 0.0)
+        if h <= 0 or er < 1:
+            raise ModelError(f"{nm}: height must be positive and eps_r at least 1")
+        if shape == "cylinder":
+            r = E(bk.get("r"), f"{nm} radius")
+            if r <= 0:
+                raise ModelError(f"{nm}: radius must be positive")
+            blocks.append(Block(nm, "cylinder", (cx - r, cy - r, z0), (cx + r, cy + r, z0 + h), r, er, td))
+        elif shape == "box":
+            w, ln = E(bk.get("w"), f"{nm} width"), E(bk.get("l"), f"{nm} length")
+            if w <= 0 or ln <= 0:
+                raise ModelError(f"{nm}: width and length must be positive")
+            blocks.append(Block(nm, "box", (cx - w / 2, cy - ln / 2, z0), (cx + w / 2, cy + ln / 2, z0 + h), 0.0, er, td))
+        else:
+            raise ModelError(f"{nm}: unknown shape '{shape}'")
 
     ports = []
     for i, p in enumerate(design.get("ports") or []):
         nm = p.get("name") or f"Port {i + 1}"
-        za, zb = level(p.get("from", 0), nm), level(p.get("to", len(levels) - 1), nm)
-        if za == zb:
-            raise ModelError(f"{nm}: a port must join two different copper levels")
         R = E(p.get("R"), f"{nm} R", 50)
         if R <= 0:
             raise ModelError(f"{nm}: port resistance must be positive")
-        ports.append(Port(nm, E(p.get("x"), f"{nm} x"), E(p.get("y"), f"{nm} y"), za, zb, R,
-                          E(p.get("amplitude"), f"{nm} amplitude", 1.0), E(p.get("phase"), f"{nm} phase", 0.0)))
+        x, y = E(p.get("x"), f"{nm} x"), E(p.get("y"), f"{nm} y")
+        d = str(p.get("dir", "z")).lower()
+        if d == "z":
+            if p.get("z0") not in (None, "") and p.get("z1") not in (None, ""):
+                za, zb = E(p["z0"], f"{nm} z0"), E(p["z1"], f"{nm} z1")
+            else:
+                za, zb = level(p.get("from", 0), nm), level(p.get("to", len(levels) - 1), nm)
+            if za == zb:
+                raise ModelError(f"{nm}: a port must join two different copper levels")
+            a, b_, ny = (x, y, za), (x, y, zb), 2
+        elif d in ("x", "y"):
+            # in-plane gap port on one copper level, centred on (x, y)
+            zz = level(p.get("level", p.get("to", len(levels) - 1)), nm)
+            g = E(p.get("gap"), f"{nm} gap", 1.0)
+            if g <= 0:
+                raise ModelError(f"{nm}: gap must be positive")
+            ny = 0 if d == "x" else 1
+            a, b_ = [x, y, zz], [x, y, zz]
+            a[ny] -= g / 2
+            b_[ny] += g / 2
+            a, b_ = tuple(a), tuple(b_)
+        else:
+            raise ModelError(f"{nm}: port direction must be z, x or y")
+        ports.append(Port(nm, a, b_, ny, R, E(p.get("amplitude"), f"{nm} amplitude", 1.0),
+                          E(p.get("phase"), f"{nm} phase", 0.0)))
     if not ports:
         raise ModelError("The design has no port, so there is nothing to feed.")
 
@@ -318,7 +401,7 @@ def evaluate_design(design: dict) -> Solid:
         raise ModelError("Boundary must be MUR or PML")
     return Solid(design.get("name", "Solid design"), board, layers, metals, vias, ports, f0, f1,
                  mesh, bc, E(s.get("end_db"), "End criterion", -40), int(E(s.get("max_steps"), "Max steps", 60000)),
-                 syms)
+                 syms, blocks)
 
 
 def save(design: dict, path: str) -> None:

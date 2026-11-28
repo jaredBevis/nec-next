@@ -104,26 +104,44 @@ def write_model(s: Solid, mesh: Mesh, path: str, nf2ff_freqs_hz: Optional[Sequen
         ET.SubElement(cyl, "P1", X=_f(v.x), Y=_f(v.y), Z=_f(v.z0))
         ET.SubElement(cyl, "P2", X=_f(v.x), Y=_f(v.y), Z=_f(v.z1))
 
-    # lumped ports (z directed), as openEMS's LumpedPort does it
+    # dielectric blocks
+    for i, bk in enumerate(s.blocks):
+        kappa = 2 * math.pi * f0 * EPS0 * bk.eps_r * bk.tan_d
+        el, prims = props.add("Material", f"diel_{i}_{bk.name}", Isotropy="1")
+        el.insert(0, ET.Element("Property", Epsilon=_f(bk.eps_r), Kappa=_f(kappa)))
+        if bk.shape == "cylinder":
+            cx, cy = 0.5 * (bk.p0[0] + bk.p1[0]), 0.5 * (bk.p0[1] + bk.p1[1])
+            cyl = ET.SubElement(prims, "Cylinder", Priority="1", Radius=_f(bk.radius))
+            ET.SubElement(cyl, "P1", X=_f(cx), Y=_f(cy), Z=_f(bk.p0[2]))
+            ET.SubElement(cyl, "P2", X=_f(cx), Y=_f(cy), Z=_f(bk.p1[2]))
+        else:
+            _box(prims, bk.p0, bk.p1, prio=1)
+
+    # lumped ports, as openEMS's LumpedPort does it
     probes = []
     for n, p in enumerate(s.ports, start=1):
-        za, zb = p.z0, p.z1
-        sgn = 1.0 if zb > za else -1.0
-        a, b = (p.x, p.y, za), (p.x, p.y, zb)
-        _el, prims = props.add("LumpedElement", f"port_resist_{n}", Direction="2", Caps="1", R=_f(p.R))
+        ny = p.ny
+        a, b = tuple(p.a), tuple(p.b)
+        sgn = 1.0 if b[ny] > a[ny] else -1.0
+        _el, prims = props.add("LumpedElement", f"port_resist_{n}", Direction=str(ny), Caps="1", R=_f(p.R))
         _box(prims, a, b, prio=5)
         driven = (excite_port is None and p.amplitude != 0) or excite_port == n - 1
         if driven:
             amp = p.amplitude if excite_port is None else 1.0
             delay = (p.phase / 360.0) / f0 if excite_port is None else 0.0
+            vec = [0.0, 0.0, 0.0]
+            vec[ny] = -sgn * amp
             _el, prims = props.add("Excitation", f"port_excite_{n}", Type="0", Number="0", Enabled="1",
-                                   Excite=f"0,0,{_f(-sgn * amp)}", Delay=_f(delay))
+                                   Excite=",".join(_f(v) for v in vec), Delay=_f(delay))
             _box(prims, a, b, prio=5)
         _el, prims = props.add("ProbeBox", f"port_ut{n}", Type="0", Weight="-1", NormDir="-1")
         _box(prims, a, b)
-        zm = 0.5 * (za + zb)
-        _el, prims = props.add("ProbeBox", f"port_it{n}", Type="1", Weight=_f(sgn), NormDir="2")
-        _box(prims, (p.x, p.y, zm), (p.x, p.y, zm))
+        mid = list(a)
+        mid[ny] = 0.5 * (a[ny] + b[ny])
+        ia, ib = list(a), list(b)
+        ia[ny] = ib[ny] = mid[ny]
+        _el, prims = props.add("ProbeBox", f"port_it{n}", Type="1", Weight=_f(sgn), NormDir=str(ny))
+        _box(prims, ia, ib)
         probes.append({"n": n, "R": p.R, "ut": f"port_ut{n}", "it": f"port_it{n}", "driven": driven})
 
     if nf2ff_freqs_hz:

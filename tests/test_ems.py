@@ -27,7 +27,7 @@ def test_units_and_variables():
     s = model.evaluate_design(patch_design())
     assert s.layers[0].z1 == pytest.approx(1.524)
     assert s.metals[1].rect == pytest.approx((-16, -20, 16, 20))
-    assert s.ports[0].z0 == 0 and s.ports[0].z1 == pytest.approx(1.524)
+    assert s.ports[0].a[2] == 0 and s.ports[0].b[2] == pytest.approx(1.524) and s.ports[0].ny == 2
 
 
 def test_inch_suffix():

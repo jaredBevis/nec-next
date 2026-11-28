@@ -47,14 +47,14 @@ def wavelength_mm(f_mhz: float, eps: float = 1.0) -> float:
     return C0 / (f_mhz * 1e6) / math.sqrt(eps) * 1e3
 
 
-def _merge(lines: Sequence[float], tol: float) -> List[float]:
-    out: List[float] = []
+def _merge(lines: Sequence[float], tol: float, keep: Sequence[float] = ()) -> List[float]:
+    """Drop lines closer than ``tol`` to a kept line; ``keep`` lines are never moved."""
+    kept = sorted(set(float(v) for v in keep))
+    out: List[float] = list(kept)
     for v in sorted(lines):
-        if out and v - out[-1] < tol:
-            out[-1] = 0.5 * (out[-1] + v)
-        else:
+        if all(abs(v - k) >= tol for k in kept) and (not out or min(abs(v - o) for o in out) >= tol):
             out.append(v)
-    return out
+    return sorted(out)
 
 
 def _fill(a: float, b: float, ha: float, hb: float, m: float, ratio: float) -> List[float]:
@@ -125,7 +125,17 @@ def build(s: Solid) -> Mesh:
     f_mid = 0.5 * (s.f_start + s.f_stop)
     res_air = wavelength_mm(f_max) / n
     res_sub = wavelength_mm(f_max, s.eps_max) / n
-    fine = res_sub / 3.0
+    # the finest cell: a third of the material cell, and small enough to resolve the
+    # narrowest metal and every port gap with a few cells
+    feats = []
+    for m in s.metals:
+        if m.rect:
+            feats += [m.rect[2] - m.rect[0], m.rect[3] - m.rect[1]]
+    for p in s.ports:
+        g = abs(p.b[p.ny] - p.a[p.ny])
+        if g > 0 and p.ny != 2:
+            feats.append(g)
+    fine = min([res_sub / 3.0] + [f / 2.0 for f in feats if f > 0])
 
     (bx0, by0, bz0), (bx1, by1, bz1) = s.bounds()
     pad = wavelength_mm(f_mid) / 4.0
@@ -145,24 +155,38 @@ def build(s: Solid) -> Mesh:
     for v in s.vias:
         fx += [v.x - v.radius, v.x + v.radius]
         fy += [v.y - v.radius, v.y + v.radius]
+    for b in s.blocks:
+        fx += [b.p0[0], b.p1[0]]
+        fy += [b.p0[1], b.p1[1]]
+    fz_extra = []
+    keep_x, keep_y, keep_z = [], [], []
     for p in s.ports:
-        fx.append(p.x)
-        fy.append(p.y)
-    fx = _merge(fx, fine / 2)
-    fy = _merge(fy, fine / 2)
+        for q in (p.a, p.b):
+            keep_x.append(q[0])
+            keep_y.append(q[1])
+            keep_z.append(q[2])
+    for m in s.metals:
+        fz_extra.append(m.z)
+    for b in s.blocks:
+        fz_extra += [b.p0[2], b.p1[2]]
+    fx = _merge(fx, fine / 2, keep_x)
+    fy = _merge(fy, fine / 2, keep_y)
 
-    in_board_x = lambda x: res_sub if s.board[0] - res_sub <= x <= s.board[2] + res_sub else res_air  # noqa: E731
-    in_board_y = lambda y: res_sub if s.board[1] - res_sub <= y <= s.board[3] + res_sub else res_air  # noqa: E731
+    # the dense region: board, dielectric blocks and metal (wire-like metal needs fine cells too)
+    (dx0, dy0, dz0), (dx1, dy1, dz1) = s.bounds()
+    in_board_x = lambda x: res_sub if dx0 - res_sub <= x <= dx1 + res_sub else res_air  # noqa: E731
+    in_board_y = lambda y: res_sub if dy0 - res_sub <= y <= dy1 + res_sub else res_air  # noqa: E731
 
     # z: every interface, the substrate split into enough cells
-    fz = [dom0[2], dom1[2]] + list(s.levels)
-    sub_cell = min([res_sub] + [(l.z1 - l.z0) / MIN_SUB_CELLS for l in s.layers])
-    zlo, zhi = min(s.levels), max(s.levels)
+    fz = [dom0[2], dom1[2]] + list(s.levels) + fz_extra
+    sub_cell = min([res_sub] + [(l.z1 - l.z0) / MIN_SUB_CELLS for l in s.layers]
+                   + [(b.p1[2] - b.p0[2]) / MIN_SUB_CELLS for b in s.blocks])
+    zlo, zhi = dz0, dz1
     in_sub_z = lambda z: sub_cell if zlo <= z <= zhi else res_air  # noqa: E731
 
     x = smooth(fx, in_board_x)
     y = smooth(fy, in_board_y)
-    z = smooth(_merge(fz, sub_cell / 4), in_sub_z)
+    z = smooth(_merge(fz, sub_cell / 4, keep_z + list(s.levels)), in_sub_z)
     return Mesh(x, y, z, (dom0, dom1), res_air, res_sub)
 
 

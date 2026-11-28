@@ -449,7 +449,7 @@ if HAVE_GL:
             ports = []
             for so in self.geom.solids:
                 k = so["kind"]
-                if k == "box":
+                if k in ("box", "cylinder"):
                     v, quads = box_faces(so["p1"], so["p2"])
                     faces = np.array([[q[0], q[1], q[2]] for q in quads] + [[q[0], q[2], q[3]] for q in quads])
                     self._add(gl.GLMeshItem(vertexes=v, faces=faces, color=SUBSTRATE, glOptions="translucent",
@@ -696,7 +696,7 @@ class PainterAntennaView(QtWidgets.QWidget, _Base):
         ports = []
         for so in self.geom.solids:
             k = so["kind"]
-            if k == "box":
+            if k in ("box", "cylinder"):
                 v, quads = box_faces(so["p1"], so["p2"])
                 x, y, d = self._proj(v)
                 for q in quads:

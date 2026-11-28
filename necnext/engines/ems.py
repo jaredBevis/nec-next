@@ -107,6 +107,7 @@ _CACHE_MAX = 4
 def _key(s: Solid) -> str:
     blob = json.dumps({"layers": [l.__dict__ for l in s.layers], "metals": [m.__dict__ for m in s.metals],
                        "vias": [v.__dict__ for v in s.vias], "ports": [p.__dict__ for p in s.ports],
+                       "blocks": [b.__dict__ for b in s.blocks],
                        "board": s.board, "f": (s.f_start, s.f_stop), "mesh": s.mesh, "bc": s.boundary,
                        "end": s.end_db, "steps": s.max_steps}, sort_keys=True, default=str)
     return hashlib.sha1(blob.encode()).hexdigest()
@@ -134,7 +135,7 @@ def clear_cache() -> None:
 def solid_geometry(s: Solid) -> Geometry:
     g = Geometry()
     x0, y0, x1, y1 = s.board
-    for l in s.layers:
+    for l in s.layers if s.board[2] > s.board[0] else []:
         g.solids.append({"kind": "box", "name": l.name, "p1": (x0 / 1e3, y0 / 1e3, l.z0 / 1e3),
                          "p2": (x1 / 1e3, y1 / 1e3, l.z1 / 1e3), "eps_r": l.eps_r})
     for m in s.metals:
@@ -143,9 +144,13 @@ def solid_geometry(s: Solid) -> Geometry:
     for v in s.vias:
         g.solids.append({"kind": "via", "p1": (v.x / 1e3, v.y / 1e3, v.z0 / 1e3),
                          "p2": (v.x / 1e3, v.y / 1e3, v.z1 / 1e3), "radius": v.radius / 1e3})
+    for b in s.blocks:
+        g.solids.append({"kind": "box" if b.shape == "box" else "cylinder", "name": b.name,
+                         "p1": tuple(v / 1e3 for v in b.p0), "p2": tuple(v / 1e3 for v in b.p1),
+                         "radius": b.radius / 1e3, "eps_r": b.eps_r})
     for p in s.ports:
-        g.solids.append({"kind": "port", "name": p.name, "p1": (p.x / 1e3, p.y / 1e3, p.z0 / 1e3),
-                         "p2": (p.x / 1e3, p.y / 1e3, p.z1 / 1e3)})
+        g.solids.append({"kind": "port", "name": p.name, "p1": tuple(v / 1e3 for v in p.a),
+                         "p2": tuple(v / 1e3 for v in p.b)})
     return g
 
 
