@@ -274,18 +274,25 @@ class EmsEngine(Engine):
         s.f_start, s.f_stop = float(req.f_start), float(req.f_stop)
         steps = max(2, int(req.steps))
         freqs = list(np.linspace(s.f_start, s.f_stop, steps))
-        dump = [float(req.pattern_freq)] if getattr(req, "pattern_freq", None) else []
+        dump = []
+        if getattr(req, "pattern_freq", None):
+            # record near fields at the pattern frequency and at 11 points across the band, so a
+            # pattern at any of them needs only the fast nf2ff step later
+            band = [float(f) for f in np.linspace(s.f_start, s.f_stop, 11)]
+            dump = sorted(set([float(req.pattern_freq)] + band))
         e = self._simulate(s, dump, timeout=24 * 3600)
         try:
             frs = results.sweep_results(e["dir"], e["info"], freqs)
         except (OSError, ValueError) as ex:
             raise EngineError(f"Could not read the openEMS port results: {ex}") from ex
         res = RunResult(frs, solid_geometry(s), e["log"], self._warnings(e["log"]))
+        res.extra = {"dumped": list(e["dumped"])}
         if dump:
-            pat = self._pattern_from(e, s, dump[0], 5.0)
-            k = int(np.argmin([abs(f.freq - dump[0]) for f in frs]))
+            pf = float(req.pattern_freq)
+            pat = self._pattern_from(e, s, pf, 5.0)
+            k = int(np.argmin([abs(f.freq - pf) for f in frs]))
             frs[k].pattern = pat.freqs[0].pattern
-            res.extra = {"pattern": pat}
+            res.extra["pattern"] = pat
         return res
 
     def pattern(self, model, req: PatternRequest) -> RunResult:
