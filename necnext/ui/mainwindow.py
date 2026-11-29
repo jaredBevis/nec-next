@@ -2034,14 +2034,20 @@ class MainWindow(QtWidgets.QMainWindow):
             "<b>GNU General Public License</b> as published by the Free Software Foundation, either version 3 "
             "of the License, or (at your option) any later version. It is distributed WITHOUT ANY WARRANTY."))
         lay.itemAt(0).widget().setWordWrap(True)
-        txt = QtWidgets.QPlainTextEdit()
-        txt.setReadOnly(True)
-        try:
-            with open(path, encoding="utf-8") as f:
-                txt.setPlainText(f.read())
-        except OSError:
-            txt.setPlainText("The full license text is at https://www.gnu.org/licenses/gpl-3.0.txt")
-        lay.addWidget(txt, 1)
+        tabs = QtWidgets.QTabWidget()
+        for title, p, missing in (
+                ("GNU GPL v3", path, "The full license text is at https://www.gnu.org/licenses/gpl-3.0.txt"),
+                ("Third-party components", os.path.join(APP_DIR, "THIRD_PARTY_NOTICES.md"),
+                 "See THIRD_PARTY_NOTICES.md in the NEC Next source.")):
+            txt = QtWidgets.QPlainTextEdit()
+            txt.setReadOnly(True)
+            try:
+                with open(p, encoding="utf-8") as f:
+                    txt.setPlainText(f.read())
+            except OSError:
+                txt.setPlainText(missing)
+            tabs.addTab(txt, title)
+        lay.addWidget(tabs, 1)
         bb = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.StandardButton.Close)
         bb.rejected.connect(dlg.reject)
         lay.addWidget(bb)
@@ -2058,6 +2064,8 @@ class MainWindow(QtWidgets.QMainWindow):
             "or later, with NO WARRANTY. See <i>Help ▸ License</i>.</p>"
             "<p><b>Built on:</b> nec2c by Neoklis Kyriazis, 5B4AZ (GPL-3.0), a C translation of NEC-2 "
             f"from Lawrence Livermore National Laboratory; {QT_LIB} / Qt {QtCore.qVersion()} "
-            "(LGPL/GPL); pyqtgraph (MIT); NumPy (BSD); PyOpenGL (BSD).</p>"
+            "(LGPL/GPL); pyqtgraph (MIT); NumPy (BSD); PyOpenGL (BSD). Advanced mode: openEMS (GPL-3.0) "
+            "run as a separate program, h5py (BSD), and the KiCad reader from pcb-fem (LGPL-2.1+). "
+            "Details: <i>Help ▸ License</i>.</p>"
             f"<p style='color:{theme.MUTED}'>nec2c: {self.exe or 'not found'}<br>"
             f"3D renderer: {'OpenGL' if HAVE_GL else 'software'}</p>")

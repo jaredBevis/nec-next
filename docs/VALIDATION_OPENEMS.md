@@ -1,6 +1,6 @@
 # openEMS engine: validation checklist
 
-Things to check on real hardware before merging. Everything below already passes in a Linux container (54 tests, openEMS v0.0.36 built from source, headless GUI); none of it has been run on Windows, a Raspberry Pi or a physical antenna.
+Things to check on real hardware before merging. Everything below already passes in a Linux container (63 tests, openEMS v0.0.36 built from source, headless GUI); none of it has been run on Windows, a Raspberry Pi or a physical antenna.
 
 ## 1. NEC2c still the default (every platform)
 

@@ -253,11 +253,17 @@ necnext/
   deck.py        NEC deck parser, expression evaluator, run-deck builder
   engine.py      runs nec2c and parses its output (geometry, impedance, currents, patterns)
   bands.py       amateur band plans (USA, IARU regions 1-3)
+  optimize.py    tuner and multi-goal optimizer (both engines)
+  engines/       engine interface: nec.py (NEC2c, default) and ems.py (openEMS, advanced mode)
+  ems/           openEMS designs: model.py (solid design), csx.py (CSXCAD XML), mesh.py, results.py,
+                 templates.py, kicad_import.py and kicad_pcb.py (KiCad boards), tune.py
   ui/            Qt interface (PySide6, PyQt6 or PyQt5 through pyqtgraph)
-    mainwindow.py  designer.py  editor.py  structure.py  report.py  helpdoc.py
-    view3d.py  plots.py  theme.py  compat.py
+    mainwindow.py  designer.py  solid.py  editor.py  structure.py  report.py  helpdoc.py
+    view3d.py  plots.py  theme.py  compat.py  kicad_dialog.py  tune_dialog.py
+    optimize_dialog.py  coupling_dialog.py
   examples/      builder designs (.nnx) and sample decks (.nec)
 bin/windows/     nec2c.exe and its source
+docs/            openEMS install guide and validation checklist
 tests/           pytest tests
 ```
 
@@ -267,7 +273,7 @@ NEC2c models wires. For patches, printed inverted-F antennas, slots, dielectric 
 
 1. Install openEMS outside NEC Next. The step-by-step guide for Windows, Debian, Ubuntu and Raspberry Pi is in [docs/INSTALL_OPENEMS.md](docs/INSTALL_OPENEMS.md) (also under *Help ▸ Installing openEMS*). You also need the Python `h5py` package.
 2. In *Tools ▸ Settings*, set the openEMS folder, press **Test**, then tick **Advanced mode**. The tick box stays disabled until openEMS is found.
-3. Use *File ▸ New openEMS design…* (Ctrl+Shift+N) or *File ▸ Examples ▸ openEMS designs* to start from a probe-fed patch, inset-fed patch, slot dipole, inverted-F, dielectric resonator or a strip dipole that can be checked against NEC2c.
+3. Use *File ▸ New openEMS design…* (Ctrl+Shift+N) or *File ▸ Examples ▸ openEMS designs* to start from a probe-fed patch, inset-fed patch, slot dipole, inverted-F, dielectric resonator, two-patch phased array or a strip dipole that can be checked against NEC2c.
 
 The design panel works like the wire builder. The **Structure** tab lists the board and its layers, copper (rectangles, tracks, polygons), ports, vias and dielectric blocks, with quick insert buttons above and a property form below for the selected item. The list and the 3D view select each other: click a patch, port or layer in 3D to edit it, or pick it in the list to see it highlighted. Other tabs hold parameters (variables with units such as `mm` or `mil`), openEMS settings and the raw JSON. While a run is processing the Run button shows ⏳ Running…. The openEMS tab estimates the mesh size, memory and run time before you run. **Run** does one FDTD run that gives the whole sweep plus far-field data at 12 frequencies, so moving the pattern marker afterwards takes under a second. Designs are saved as `.nnx` files with `"kind": "solid"`.
 
@@ -299,10 +305,12 @@ It uses and bundles:
 | Qt for Python: PySide6 (Windows) / PyQt5 (Linux) | LGPL-3.0 / GPL-3.0 |
 | pyqtgraph | MIT |
 | NumPy | BSD-3-Clause |
-| KiCad board reader (`necnext/ems/kicad_pcb.py`, from pcb-fem) | LGPL-2.1-or-later |
-| openEMS and CSXCAD (installed separately, optional) | GPL-3.0 / LGPL-3.0 |
+| KiCad board reader (`necnext/ems/kicad_pcb.py`, from pcb-fem) | LGPL-2.1-or-later, used under GPL-3.0-or-later |
+| openEMS and CSXCAD (installed separately, optional; run as a separate program) | GPL-3.0 / LGPL-3.0 |
 | h5py (optional, advanced mode) | BSD-3-Clause |
 | PyOpenGL | BSD-style |
+
+`THIRD_PARTY_NOTICES.md` has the details: where each component comes from, how NEC Next uses it, and what to keep if you redistribute NEC Next (also under *Help ▸ License*).
 
 NEC-2 itself was developed at Lawrence Livermore National Laboratory, and nec2c is Neoklis Kyriazis' (5B4AZ) C translation of it. Simulation results are only as good as the model. Check important designs against measurements.
 

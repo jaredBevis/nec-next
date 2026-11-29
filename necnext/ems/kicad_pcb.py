@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
+# Copyright (C) 2026 Jared (jaredBevis), https://github.com/jaredBevis/pcb-fem
 # Vendored unchanged (apart from this header) from pcb-fem, freecad/pcbfem/kicad.py.
-# pcb-fem is LGPL-2.1-or-later; NEC Next uses it under the GPL-3.0-or-later.
+# pcb-fem is LGPL-2.1-or-later; NEC Next uses it under the GPL-3.0-or-later
+# (LGPL-2.1 section 3). See THIRD_PARTY_NOTICES.md.
 """KiCad .kicad_pcb reader: s-expression parser, stackup, nets, pads, vias, zones.
 Pure Python - no FreeCAD needed (used by --dry-run / --list-nets)."""
 from __future__ import annotations
