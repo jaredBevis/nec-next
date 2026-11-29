@@ -22,6 +22,7 @@ try:  # OpenGL is optional
         raise ImportError("disabled")
     import OpenGL  # noqa: F401
     import pyqtgraph.opengl as gl
+    from OpenGL import GL as _GL
     HAVE_GL = True
 except Exception:  # pragma: no cover
     gl = None
@@ -327,6 +328,31 @@ class _Base:
 
 # ------------------------------------------------------------------ GL view
 if HAVE_GL:
+    class _Mesh(gl.GLMeshItem):
+        """A mesh that can skip depth writes (translucent layers that must not hide
+        what is behind or inside them) or be pulled towards the viewer (copper
+        sheets lying exactly on a substrate face), restoring GL state after."""
+
+        def __init__(self, *a, depth_write=True, offset=False, **kw):
+            super().__init__(*a, **kw)
+            self._depth_write = depth_write
+            self._offset = offset
+
+        def paint(self):
+            if not self._depth_write:
+                _GL.glDepthMask(_GL.GL_FALSE)
+            if self._offset:
+                _GL.glEnable(_GL.GL_POLYGON_OFFSET_FILL)
+                _GL.glPolygonOffset(-1.0, -4.0)
+            try:
+                super().paint()
+            finally:
+                if self._offset:
+                    _GL.glPolygonOffset(0.0, 0.0)
+                    _GL.glDisable(_GL.GL_POLYGON_OFFSET_FILL)
+                if not self._depth_write:
+                    _GL.glDepthMask(_GL.GL_TRUE)
+
     class GLAntennaView(QtWidgets.QWidget, _Base):
         picked = Signal(object)
 
@@ -420,8 +446,9 @@ if HAVE_GL:
                 verts = verts + c
                 cols = theme.colormap(t)
                 cols[:, 3] = 0.55
-                mesh = gl.GLMeshItem(vertexes=verts, faces=faces, vertexColors=cols, smooth=True,
-                                     drawEdges=False, glOptions="translucent")
+                mesh = _Mesh(vertexes=verts, faces=faces, vertexColors=cols, smooth=True,
+                             drawEdges=False, glOptions="translucent", depth_write=False)
+                mesh.setDepthValue(20)      # last, so the antenna shows through it
                 self._add(mesh)
                 # wireframe lines along theta/phi for shape readability
                 grid = verts.reshape(shape[0], shape[1], 3)
@@ -452,14 +479,16 @@ if HAVE_GL:
                 if k in ("box", "cylinder"):
                     v, quads = box_faces(so["p1"], so["p2"])
                     faces = np.array([[q[0], q[1], q[2]] for q in quads] + [[q[0], q[2], q[3]] for q in quads])
-                    self._add(gl.GLMeshItem(vertexes=v, faces=faces, color=SUBSTRATE, glOptions="translucent",
-                                            drawEdges=True, edgeColor=(0.35, 0.85, 0.55, 0.6)))
+                    m = _Mesh(vertexes=v, faces=faces, color=SUBSTRATE, glOptions="translucent",
+                              drawEdges=True, edgeColor=(0.35, 0.85, 0.55, 0.6), depth_write=False)
+                    m.setDepthValue(10)     # after the opaque copper
+                    self._add(m)
                 elif k == "sheet":
                     v = np.array(so["points"], float)
                     tris = triangulate(v[:, :2])
                     if tris:
-                        self._add(gl.GLMeshItem(vertexes=v, faces=np.array(tris), color=COPPER,
-                                                glOptions="translucent", drawEdges=False))
+                        self._add(_Mesh(vertexes=v, faces=np.array(tris), color=COPPER[:3] + (1.0,),
+                                        glOptions="opaque", drawEdges=False, offset=True))
                         loop = np.vstack([v, v[:1]])
                         self._add(gl.GLLinePlotItem(pos=loop, color=(1, 0.75, 0.45, 1), width=1.5,
                                                     antialias=True))
