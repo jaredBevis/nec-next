@@ -108,6 +108,7 @@ class Metal:
     points: List[Tuple[float, float]]   # closed outline, mm
     rect: Optional[Tuple[float, float, float, float]] = None   # x0, y0, x1, y1 when rectangular
     conductivity: Optional[float] = None
+    row: int = -1       # index into design["metals"] (a track gives several metals)
 
 
 @dataclass
@@ -306,12 +307,12 @@ def evaluate_design(design: dict) -> Solid:
             cy += ln / 2 if "s" in anchor else -ln / 2 if "n" in anchor else 0.0
             r = (cx - w / 2, cy - ln / 2, cx + w / 2, cy + ln / 2)
             pts = [(r[0], r[1]), (r[2], r[1]), (r[2], r[3]), (r[0], r[3])]
-            metals.append(Metal(nm, zz, pts, r, cond))
+            metals.append(Metal(nm, zz, pts, r, cond, i))
         elif shape == "polygon":
             pts = [(E(p[0], f"{nm} point x"), E(p[1], f"{nm} point y")) for p in m.get("points") or []]
             if len(pts) < 3:
                 raise ModelError(f"{nm}: a polygon needs at least 3 points")
-            metals.append(Metal(nm, zz, pts, None, cond))
+            metals.append(Metal(nm, zz, pts, None, cond, i))
         elif shape == "track":
             pts = [(E(p[0], f"{nm} point x"), E(p[1], f"{nm} point y")) for p in m.get("points") or []]
             w = E(m.get("width"), f"{nm} width")
@@ -328,9 +329,9 @@ def evaluate_design(design: dict) -> Solid:
                     else:
                         y0, y1 = p0[1] - w / 2, p0[1] + w / 2
                     r = (x0, y0, x1, y1)
-                    metals.append(Metal(f"{nm} {k + 1}", zz, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], r, cond))
+                    metals.append(Metal(f"{nm} {k + 1}", zz, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], r, cond, i))
                 else:
-                    metals.append(Metal(f"{nm} {k + 1}", zz, _stadium(p0, p1, w), None, cond))
+                    metals.append(Metal(f"{nm} {k + 1}", zz, _stadium(p0, p1, w), None, cond, i))
         else:
             raise ModelError(f"{nm}: unknown shape '{shape}'")
 

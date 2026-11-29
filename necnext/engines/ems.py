@@ -133,24 +133,26 @@ def clear_cache() -> None:
 
 # --------------------------------------------------------------- geometry for the 3D view
 def solid_geometry(s: Solid) -> Geometry:
+    """Solids for the 3D view, in metres.  Each carries ``src`` = (design list, row)
+    so the view and the design tables can select each other."""
     g = Geometry()
     x0, y0, x1, y1 = s.board
-    for l in s.layers if s.board[2] > s.board[0] else []:
+    for i, l in enumerate(s.layers if s.board[2] > s.board[0] else []):
         g.solids.append({"kind": "box", "name": l.name, "p1": (x0 / 1e3, y0 / 1e3, l.z0 / 1e3),
-                         "p2": (x1 / 1e3, y1 / 1e3, l.z1 / 1e3), "eps_r": l.eps_r})
+                         "p2": (x1 / 1e3, y1 / 1e3, l.z1 / 1e3), "eps_r": l.eps_r, "src": ("layers", i)})
     for m in s.metals:
-        g.solids.append({"kind": "sheet", "name": m.name,
+        g.solids.append({"kind": "sheet", "name": m.name, "src": ("metals", m.row),
                          "points": [(px / 1e3, py / 1e3, m.z / 1e3) for px, py in m.points]})
-    for v in s.vias:
-        g.solids.append({"kind": "via", "p1": (v.x / 1e3, v.y / 1e3, v.z0 / 1e3),
+    for i, v in enumerate(s.vias):
+        g.solids.append({"kind": "via", "p1": (v.x / 1e3, v.y / 1e3, v.z0 / 1e3), "src": ("vias", i),
                          "p2": (v.x / 1e3, v.y / 1e3, v.z1 / 1e3), "radius": v.radius / 1e3})
-    for b in s.blocks:
+    for i, b in enumerate(s.blocks):
         g.solids.append({"kind": "box" if b.shape == "box" else "cylinder", "name": b.name,
                          "p1": tuple(v / 1e3 for v in b.p0), "p2": tuple(v / 1e3 for v in b.p1),
-                         "radius": b.radius / 1e3, "eps_r": b.eps_r})
-    for p in s.ports:
+                         "radius": b.radius / 1e3, "eps_r": b.eps_r, "src": ("dielectrics", i)})
+    for i, p in enumerate(s.ports):
         g.solids.append({"kind": "port", "name": p.name, "p1": tuple(v / 1e3 for v in p.a),
-                         "p2": tuple(v / 1e3 for v in p.b)})
+                         "p2": tuple(v / 1e3 for v in p.b), "src": ("ports", i)})
     return g
 
 

@@ -75,7 +75,7 @@ class TuneDialog(QtWidgets.QDialog):
         f.addRow("Values", self.range_w)
         self.var.currentIndexChanged.connect(self._var_changed)
         msg = ("Each step is a full openEMS run, so use the coarse mesh while tuning and check the result on "
-               "the normal mesh. Make parameter on the Metal tab turns an imported track's length into a "
+               "the normal mesh. Make parameter on the Structure tab turns an imported track's length into a "
                "parameter." if not model.fast else
                "Each step is a NEC2c sweep over the Simulation panel's range. For several variables or goals at "
                "once, use Tools ▸ Optimize.")

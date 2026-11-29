@@ -109,6 +109,64 @@ def markers(geom: Geometry, deck: Optional[Deck]):
 COPPER = (0.86, 0.56, 0.27, 0.95)
 SUBSTRATE = (0.20, 0.62, 0.40, 0.28)
 PORT = (0.97, 0.36, 0.36, 1.0)
+COPPER_HL = (1.0, 0.86, 0.55, 1.0)
+SUBSTRATE_HL = (0.30, 0.80, 0.52, 0.42)
+WHITE = (1.0, 1.0, 1.0, 1.0)
+
+
+def _in_poly(px: float, py: float, xs, ys) -> bool:
+    """Even-odd point-in-polygon test (screen coordinates)."""
+    inside = False
+    n = len(xs)
+    j = n - 1
+    for i in range(n):
+        if (ys[i] > py) != (ys[j] > py):
+            xc = xs[i] + (py - ys[i]) * (xs[j] - xs[i]) / ((ys[j] - ys[i]) or 1e-12)
+            if px < xc:
+                inside = not inside
+        j = i
+    return inside
+
+
+def _seg_dist(px, py, x1, y1, x2, y2) -> float:
+    dx, dy = x2 - x1, y2 - y1
+    L2 = dx * dx + dy * dy
+    t = 0.0 if L2 < 1e-9 else max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / L2))
+    return math.hypot(x1 + t * dx - px, y1 + t * dy - py)
+
+
+def pick_solid(solids, proj, px: float, py: float, eye_z: float, tol: float = 8.0):
+    """The ``src`` of the solid under a click.  ``proj(points)`` gives screen x, y
+    and a nearness (larger is closer to the eye).  Ports and vias win within
+    ``tol`` pixels, then copper, then dielectric blocks, then layers.  Copper
+    sheets are horizontal, so of the sheets under the click the ray from an eye
+    at height ``eye_z`` meets the one with z nearest ``eye_z`` first."""
+    best = None
+    for so in solids or []:
+        src = so.get("src")
+        if src is None:
+            continue
+        k = so["kind"]
+        if k in ("port", "via"):
+            x, y, d = proj(np.array([so["p1"], so["p2"]], float))
+            if _seg_dist(px, py, x[0], y[0], x[1], y[1]) <= tol:
+                key = (0, -float(np.mean(d)))
+            else:
+                continue
+        elif k == "sheet":
+            x, y, d = proj(np.array(so["points"], float))
+            if not _in_poly(px, py, x, y):
+                continue
+            key = (1, abs(eye_z - float(so["points"][0][2])))
+        else:
+            v, quads = box_faces(so["p1"], so["p2"])
+            x, y, d = proj(v)
+            if not any(_in_poly(px, py, x[list(q)], y[list(q)]) for q in quads):
+                continue
+            key = (2 if src[0] != "layers" else 3, -float(np.mean(d)))
+        if best is None or key < best[0]:
+            best = (key, tuple(src))
+    return best[1] if best else None
 
 
 def triangulate(pts2: np.ndarray) -> List[Tuple[int, int, int]]:
@@ -254,6 +312,7 @@ class _Base:
         self.show_pattern = True
         self.highlight: Optional[int] = None
         self.highlight_segs = None     # list of (tag, seg) to emphasise
+        self.highlight_src = None      # set of (design list, row) solids to emphasise
 
     def _has_geom(self) -> bool:
         return bool(self.geom and (self.geom.segments or self.geom.patches or self.geom.solids))
@@ -304,6 +363,10 @@ class _Base:
         if d[k] > tol:
             return None
         return self.geom.segments[k].tag
+
+    def _hl(self, so) -> bool:
+        src = so.get("src")
+        return bool(self.highlight_src) and src is not None and tuple(src) in self.highlight_src
 
     def _highlight_points(self):
         pts = [np.asarray(q, float) for q in (getattr(self, "highlight_pts", None) or [])]
@@ -473,33 +536,38 @@ if HAVE_GL:
                 self.reset_camera()
 
         def _gl_solids(self):
-            ports = []
+            ports, hl_ports = [], []
             for so in self.geom.solids:
                 k = so["kind"]
+                hl = self._hl(so)
                 if k in ("box", "cylinder"):
                     v, quads = box_faces(so["p1"], so["p2"])
                     faces = np.array([[q[0], q[1], q[2]] for q in quads] + [[q[0], q[2], q[3]] for q in quads])
-                    m = _Mesh(vertexes=v, faces=faces, color=SUBSTRATE, glOptions="translucent",
-                              drawEdges=True, edgeColor=(0.35, 0.85, 0.55, 0.6), depth_write=False)
+                    m = _Mesh(vertexes=v, faces=faces, color=SUBSTRATE_HL if hl else SUBSTRATE,
+                              glOptions="translucent", drawEdges=True,
+                              edgeColor=WHITE if hl else (0.35, 0.85, 0.55, 0.6), depth_write=False)
                     m.setDepthValue(10)     # after the opaque copper
                     self._add(m)
                 elif k == "sheet":
                     v = np.array(so["points"], float)
                     tris = triangulate(v[:, :2])
                     if tris:
-                        self._add(_Mesh(vertexes=v, faces=np.array(tris), color=COPPER[:3] + (1.0,),
+                        self._add(_Mesh(vertexes=v, faces=np.array(tris), color=COPPER_HL if hl else COPPER[:3] + (1.0,),
                                         glOptions="opaque", drawEdges=False, offset=True))
                         loop = np.vstack([v, v[:1]])
-                        self._add(gl.GLLinePlotItem(pos=loop, color=(1, 0.75, 0.45, 1), width=1.5,
-                                                    antialias=True))
+                        self._add(gl.GLLinePlotItem(pos=loop, color=WHITE if hl else (1, 0.75, 0.45, 1),
+                                                    width=3 if hl else 1.5, antialias=True))
                 elif k == "via":
-                    self._add(gl.GLLinePlotItem(pos=np.array([so["p1"], so["p2"]]), color=COPPER, width=3))
+                    self._add(gl.GLLinePlotItem(pos=np.array([so["p1"], so["p2"]]), color=WHITE if hl else COPPER,
+                                                width=6 if hl else 3))
                 elif k == "port":
                     a, b = np.array(so["p1"]), np.array(so["p2"])
-                    self._add(gl.GLLinePlotItem(pos=np.array([a, b]), color=PORT, width=3))
-                    ports.append((a + b) / 2)
-            if ports:
-                self._add(gl.GLScatterPlotItem(pos=np.array(ports), size=14, color=PORT, pxMode=True))
+                    self._add(gl.GLLinePlotItem(pos=np.array([a, b]), color=WHITE if hl else PORT, width=3))
+                    (hl_ports if hl else ports).append((a + b) / 2)
+            if hl_ports:
+                self._add(gl.GLScatterPlotItem(pos=np.array(hl_ports), size=24, color=(1, 1, 1, 0.55), pxMode=True))
+            if ports or hl_ports:
+                self._add(gl.GLScatterPlotItem(pos=np.array(ports + hl_ports), size=14, color=PORT, pxMode=True))
 
         def reset_camera(self):
             span = self.span()
@@ -542,21 +610,29 @@ if HAVE_GL:
                 return None
             m = m * self.view.viewMatrix()
             w, h = self.view.width(), self.view.height()
-            xs, ys = [], []
+            xs, ys, zs = [], [], []
             for q in pts:
                 v = m.map(QtGui.QVector3D(float(q[0]), float(q[1]), float(q[2])))
                 xs.append((v.x() + 1) / 2 * w)
                 ys.append((1 - v.y()) / 2 * h)
-            return np.array(xs), np.array(ys)
+                zs.append(-v.z())           # nearness: NDC z grows away from the eye
+            return np.array(xs), np.array(ys), np.array(zs)
 
         def _click(self, x, y):
-            if not self.geom or not self.geom.segments:
+            if not self.geom:
                 return
-            a = self._screen([s.p1 for s in self.geom.segments])
-            b = self._screen([s.p2 for s in self.geom.segments])
-            if a is None:
-                return
-            self.picked.emit(self._pick_tag(x, y, a, b))
+            tag = None
+            if self.geom.segments:
+                a = self._screen([s.p1 for s in self.geom.segments])
+                b = self._screen([s.p2 for s in self.geom.segments])
+                if a is None:
+                    return
+                tag = self._pick_tag(x, y, a[:2], b[:2])
+            if tag is None and self.geom.solids:
+                if self._screen([(0.0, 0.0, 0.0)]) is None:
+                    return
+                tag = pick_solid(self.geom.solids, self._screen, x, y, float(self.view.cameraPosition().z()))
+            self.picked.emit(tag)
 
         def grab_image(self):
             return self.view.grabFramebuffer()
@@ -723,32 +799,39 @@ class PainterAntennaView(QtWidgets.QWidget, _Base):
         items = []      # (depth, polygon points, pen, brush)
         rgba = lambda c: QtGui.QColor.fromRgbF(*c)  # noqa: E731
         ports = []
+        hl_ports = []
         for so in self.geom.solids:
             k = so["kind"]
+            hl = self._hl(so)
             if k in ("box", "cylinder"):
                 v, quads = box_faces(so["p1"], so["p2"])
                 x, y, d = self._proj(v)
+                pen = QtGui.QPen(QtGui.QColor(255, 255, 255) if hl else QtGui.QColor(90, 215, 140, 120), 1.5 if hl else 1)
                 for q in quads:
                     items.append((float(np.mean(d[list(q)])), [(x[i], y[i]) for i in q],
-                                  QtGui.QPen(QtGui.QColor(90, 215, 140, 120), 1), rgba(SUBSTRATE)))
+                                  pen, rgba(SUBSTRATE_HL if hl else SUBSTRATE)))
             elif k == "sheet":
                 v = np.array(so["points"], float)
                 x, y, d = self._proj(v)
                 items.append((float(np.mean(d)) + 1e-9, list(zip(x, y)),
-                              QtGui.QPen(QtGui.QColor(255, 190, 115), 1.2), rgba(COPPER)))
+                              QtGui.QPen(QtGui.QColor(255, 255, 255) if hl else QtGui.QColor(255, 190, 115),
+                                         2.5 if hl else 1.2), rgba(COPPER_HL if hl else COPPER)))
             elif k == "via":
                 x, y, d = self._proj(np.array([so["p1"], so["p2"]]))
-                qp.setPen(QtGui.QPen(rgba(COPPER), 3))
+                qp.setPen(QtGui.QPen(rgba(WHITE if hl else COPPER), 6 if hl else 3))
                 qp.drawLine(QtCore.QPointF(x[0], y[0]), QtCore.QPointF(x[1], y[1]))
             elif k == "port":
-                ports.append((np.array(so["p1"]) + np.array(so["p2"])) / 2)
+                (hl_ports if hl else ports).append((np.array(so["p1"]) + np.array(so["p2"])) / 2)
         for _d, pts, pen, brush in sorted(items, key=lambda t: t[0]):
             qp.setPen(pen)
             qp.setBrush(brush)
             qp.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(px, py) for px, py in pts]))
-        if ports:
-            x, y, _ = self._proj(np.array(ports))
-            qp.setPen(QtGui.QPen(QtGui.QColor("#0b0f14"), 1.5))
+        for pts, pen in ((ports, QtGui.QPen(QtGui.QColor("#0b0f14"), 1.5)),
+                         (hl_ports, QtGui.QPen(QtGui.QColor(255, 255, 255), 3))):
+            if not pts:
+                continue
+            x, y, _ = self._proj(np.array(pts))
+            qp.setPen(pen)
             qp.setBrush(rgba(PORT))
             for k in range(len(x)):
                 qp.drawEllipse(QtCore.QPointF(x[k], y[k]), 7, 7)
@@ -771,10 +854,16 @@ class PainterAntennaView(QtWidgets.QWidget, _Base):
     def mouseReleaseEvent(self, ev):
         if self._drag and ev.button() == Qt.MouseButton.LeftButton:
             p = event_pos(ev)
-            if (p - self._drag[0]).manhattanLength() < 4 and self.geom and self.geom.segments:
-                a = self._proj(np.array([s.p1 for s in self.geom.segments]))
-                b = self._proj(np.array([s.p2 for s in self.geom.segments]))
-                self.picked.emit(self._pick_tag(p.x(), p.y(), a[:2], b[:2]))
+            if (p - self._drag[0]).manhattanLength() < 4 and self.geom:
+                tag = None
+                if self.geom.segments:
+                    a = self._proj(np.array([s.p1 for s in self.geom.segments]))
+                    b = self._proj(np.array([s.p2 for s in self.geom.segments]))
+                    tag = self._pick_tag(p.x(), p.y(), a[:2], b[:2])
+                if tag is None and self.geom.solids:
+                    eye_z = 1e9 if self.pitch >= 0 else -1e9
+                    tag = pick_solid(self.geom.solids, self._proj, p.x(), p.y(), eye_z)
+                self.picked.emit(tag)
         self._drag = None
 
     def wheelEvent(self, ev):

@@ -35,6 +35,12 @@ Run each example from *File ▸ Examples ▸ openEMS designs* on the **normal** 
 - [ ] Pi run times are acceptable on the coarse mesh (container: 4 to 10 s per run).
 - [ ] If you have a VNA: build the probe-fed patch or the inverted-F and compare the measured S11 dip with the simulation. Expect FR-4 εr spread to move it a few percent.
 
+## 3b. Editing openEMS designs
+
+- [ ] Open the probe-fed patch. Click the patch, the ground, the substrate edge and the feed in the 3D view: each selects its row on the Structure tab and turns white/bright in 3D. Selecting rows in the list highlights them in 3D.
+- [ ] Insert a rectangle, track, polygon, port, via, layer and dielectric with the quick buttons; edit fields in the form (expressions such as `W/2` or `0.5in` show their value); Duplicate (Ctrl+D) and Delete. The 3D view follows every edit.
+- [ ] Press Run: the button shows ⏳ Running… until the run finishes, fails or is stopped. The copper and ground render solid with no flicker while panning (GL view).
+
 ## 4. KiCad import
 
 - [ ] Import `tests/data/ifa_board.kicad_pcb` with crop x 85–115, y 80–120 and the gap port TP1.1–TP1.2. Expect a single 1.6 mm layer, 5 metals, 5 vias, and S11 min near 2357 MHz on the coarse mesh.
@@ -46,7 +52,7 @@ Run each example from *File ▸ Examples ▸ openEMS designs* on the **normal** 
 
 ## 5. Tuning
 
-- [ ] On an imported antenna, Metal tab ▸ select the radiator rectangle ▸ **Make parameter…** (keep the fed end fixed). The geometry should not move.
+- [ ] On an imported antenna, click the radiator rectangle in the 3D view (or on the Structure tab) ▸ **Make parameter…** (keep the fed end fixed). The geometry should not move.
 - [ ] *Tools ▸ Tune variable*: tune to your target. Container: 2357 → 2451 MHz in three runs. **Use selected value** applies it.
 - [ ] Re-run the tuned value on the normal mesh and compare.
 

@@ -224,6 +224,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.designer.selectionChanged.connect(self._design_selected)
         self.solid_panel = SolidPanel()
         self.solid_panel.designChanged.connect(self._solid_changed)
+        self.solid_panel.selectionChanged.connect(self._solid_selected)
         self._mode = None
         lsplit = QtWidgets.QSplitter(Qt.Orientation.Vertical)
         top = QtWidgets.QWidget()
@@ -1067,6 +1068,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.gen = None
             self.view3d.highlight = None
             self.view3d.highlight_pts = None
+        self.view3d.highlight_src = None
         self.left_tabs.setCurrentIndex(0 if cur < 0 else 0)
         self.left_tabs.blockSignals(False)
         self.a_export_nec.setEnabled(design is True)
@@ -1432,7 +1434,18 @@ class MainWindow(QtWidgets.QMainWindow):
         self.view3d.highlight_pts = pts
         self.view3d.rebuild()
 
+    def _solid_selected(self, sel):
+        if not self.is_solid:
+            return
+        self.view3d.highlight_src = {tuple(sel)} if sel else None
+        self.view3d.rebuild()
+
     def _picked(self, tag):
+        if isinstance(tag, tuple):
+            if self.is_solid:
+                self.left_tabs.setCurrentWidget(self.solid_panel)
+                self.solid_panel.select(*tag)
+            return
         if self.design is None:
             if tag is not None:
                 self.wires.select_tag(tag) if hasattr(self.wires, "select_tag") else None
@@ -1666,6 +1679,11 @@ class MainWindow(QtWidgets.QMainWindow):
         if not busy:
             self.progress.setRange(0, 0)
         self.b_stop.setEnabled(busy)
+        # an openEMS run takes a while: make it obvious that the click went through
+        # (NEC2c runs finish in milliseconds and would only flicker)
+        running = busy and self.is_solid
+        self.b_run.setText("⏳  Running…  (F5)" if running else "▶  Run  (F5)")
+        self.b_run.setToolTip("openEMS is running; Stop cancels it" if running else "")
 
     def _progress(self, frac, msg):
         if frac is None:
