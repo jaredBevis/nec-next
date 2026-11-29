@@ -8,9 +8,25 @@ from typing import Callable, List, Optional
 from .. import optimize as O
 from ..engines.base import EngineError
 from . import theme
-from .compat import Qt, QtWidgets, Signal
+from .compat import Qt, QtGui, QtWidgets, Signal
 
 KIND_KEYS = list(O.GOAL_KINDS)
+
+
+# editors inside table cells: the app style's padding and border leave no room for
+# the text in a table row, so cell editors get a flat, tight style and the rows are
+# sized to fit them
+CELL_STYLE = ("QDoubleSpinBox, QComboBox, QCheckBox { padding: 1px 4px; border-radius: 0; "
+              "border: 1px solid transparent; }"
+              "QDoubleSpinBox:focus, QComboBox:focus { border-color: %s; }")
+
+
+def _fit_rows(table: QtWidgets.QTableWidget):
+    h = QtWidgets.QDoubleSpinBox().sizeHint().height()
+    h = max(h, QtWidgets.QComboBox().sizeHint().height(), table.fontMetrics().height() + 12)
+    table.verticalHeader().setDefaultSectionSize(h + 2)
+    table.verticalHeader().setMinimumSectionSize(h + 2)
+    table.setStyleSheet(CELL_STYLE % theme.ACCENT)
 
 
 def _spin(lo, hi, val, dec=3, suffix=""):
@@ -20,7 +36,8 @@ def _spin(lo, hi, val, dec=3, suffix=""):
     sp.setValue(val)
     if suffix:
         sp.setSuffix(suffix)
-    sp.setButtonSymbols(QtWidgets.QAbstractSpinBox.ButtonSymbols.NoButtons)
+    # keep the arrows: with NoButtons and the app style sheet Qt squeezes the text
+    # field to one pixel, so the value is invisible
     return sp
 
 
@@ -53,13 +70,16 @@ class OptimizeDialog(QtWidgets.QDialog):
         self.vars.setHorizontalHeaderLabels(["Variable", "Now", "From", "To"])
         self.vars.horizontalHeader().setStretchLastSection(True)
         self.vars.verticalHeader().hide()
+        self.vars.setColumnWidth(0, 160)
+        self.vars.setColumnWidth(1, 110)
+        self.vars.setColumnWidth(2, 140)
+        _fit_rows(self.vars)
         self._var_rows = []
         for r, n in enumerate(names):
             v = vals.get(n, 0.0)
-            cb = QtWidgets.QTableWidgetItem(n)
-            cb.setFlags(Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsEnabled)
-            cb.setCheckState(Qt.CheckState.Unchecked)
-            self.vars.setItem(r, 0, cb)
+            cb = QtWidgets.QCheckBox(n)
+            cb.setToolTip(f"Let the optimizer change {n}")
+            self.vars.setCellWidget(r, 0, cb)
             now = QtWidgets.QTableWidgetItem(f"{v:.6g}")
             now.setFlags(Qt.ItemFlag.ItemIsEnabled)
             self.vars.setItem(r, 1, now)
@@ -84,8 +104,10 @@ class OptimizeDialog(QtWidgets.QDialog):
         self.goals = QtWidgets.QTableWidget(0, 6)
         self.goals.setHorizontalHeaderLabels(["Goal", "From (MHz)", "To (MHz)", "Target", "Weight", "Result"])
         self.goals.horizontalHeader().setStretchLastSection(True)
-        self.goals.setColumnWidth(0, 190)
         self.goals.verticalHeader().hide()
+        for c, wd in enumerate((190, 110, 110, 90, 80)):
+            self.goals.setColumnWidth(c, wd)
+        _fit_rows(self.goals)
         lay.addWidget(self.goals, 2)
         f_lo, f_hi = model.freq_range()
         for g in goals or [O.Goal("swr", f_lo, f_hi, 2.0)]:
@@ -178,7 +200,7 @@ class OptimizeDialog(QtWidgets.QDialog):
 
     def ranges(self) -> List[O.VarRange]:
         return [O.VarRange(n, lo.value(), hi.value()) for n, cb, _now, lo, hi in self._var_rows
-                if cb.checkState() == Qt.CheckState.Checked]
+                if cb.isChecked()]
 
     # ---------------------------------------------------------------- run
     def start(self):
@@ -246,7 +268,7 @@ class OptimizeDialog(QtWidgets.QDialog):
                 unit = "" if gr.goal.kind == "swr" else (" dBi" if gr.goal.kind == "gain" else " dB")
                 what = "worst SWR " if gr.goal.kind == "swr" else ""
                 it = QtWidgets.QTableWidgetItem(f"{'✓' if gr.met else '✗'} {what}{gr.value:.2f}{unit}")
-                it.setForeground(Qt.GlobalColor.darkGreen if gr.met else Qt.GlobalColor.darkRed)
+                it.setForeground(QtGui.QBrush(QtGui.QColor(theme.GOOD if gr.met else theme.BAD)))
                 self.goals.setItem(r, 5, it)
 
     def _done(self, err: str):
