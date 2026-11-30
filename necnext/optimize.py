@@ -400,6 +400,7 @@ class VarRange:
     name: str
     lo: float
     hi: float
+    integer: bool = False       # only whole numbers (turns, a transformer ratio...)
 
 
 def optimize(model: Model, ranges: Sequence[VarRange], goals: Sequence[Goal], max_evals: int = 150,
@@ -414,6 +415,8 @@ def optimize(model: Model, ranges: Sequence[VarRange], goals: Sequence[Goal], ma
     for r in ranges:
         if not r.hi > r.lo:
             raise OptimizeError(f"{r.name}: the upper limit must be above the lower limit.")
+        if r.integer and math.ceil(r.lo - 1e-9) > math.floor(r.hi + 1e-9):
+            raise OptimizeError(f"{r.name}: there is no whole number between {r.lo:g} and {r.hi:g}.")
     if isinstance(model, BuilderModel):
         # segment for the highest frequency any goal looks at, the same for every run
         model.f_max = max([model.f_max] + [max(g.f_lo, g.f_hi) for g in goals])
@@ -422,13 +425,25 @@ def optimize(model: Model, ranges: Sequence[VarRange], goals: Sequence[Goal], ma
     lo = np.array([r.lo for r in ranges])
     hi = np.array([r.hi for r in ranges])
     span = hi - lo
+    integer = np.array([bool(r.integer) for r in ranges])
     x0 = np.clip((np.array([start[n] for n in names]) - lo) / span, 0.0, 1.0)
     hist: List[Evaluation] = []
     best: List[Optional[Evaluation]] = [None]
+    seen: Dict[tuple, float] = {}
+
+    def value(i, ui):
+        v = float(lo[i] + ui * span[i])
+        if integer[i]:
+            v = float(min(max(round(v), math.ceil(lo[i] - 1e-9)), math.floor(hi[i] + 1e-9)))
+        return v
 
     def f(u):
         u = np.clip(u, 0.0, 1.0)
-        vals = {n: float(lo[i] + u[i] * span[i]) for i, n in enumerate(names)}
+        vals = {n: value(i, u[i]) for i, n in enumerate(names)}
+        key = tuple(vals[n] for n in names)
+        if integer.any() and key in seen:
+            # whole-number variables make plateaus: the same design costs no new run
+            return seen[key]
         try:
             cost, gr = evaluate_goals(model, model.with_values(vals), goals, z0)
         except (EngineError, OptimizeError) as e:
@@ -438,6 +453,7 @@ def optimize(model: Model, ranges: Sequence[VarRange], goals: Sequence[Goal], ma
             if not hist:
                 raise OptimizeError(f"The starting design does not run: {e}") from None
         ev = Evaluation(vals, cost, gr)
+        seen[key] = cost
         hist.append(ev)
         if best[0] is None or cost < best[0].cost:
             best[0] = ev
@@ -447,10 +463,12 @@ def optimize(model: Model, ranges: Sequence[VarRange], goals: Sequence[Goal], ma
 
     n = len(names)
     step = 0.1
+    # a whole-number variable needs a first step of at least one unit to see any change
+    unit = np.where(integer, np.minimum(1.0 / span, 0.5), 0.0)
     # Nelder-Mead, restarted from the best point with a fresh simplex while runs are left
     while True:
         before = best[0].cost if best[0] else None
-        x0 = _nelder_mead(f, x0, n, step, max_evals, hist, best, cancelled, tol)
+        x0 = _nelder_mead(f, x0, n, np.maximum(step, unit), max_evals, hist, best, cancelled, tol)
         if (best[0].cost == 0 or cancelled() or len(hist) >= max_evals
                 or (before is not None and before - best[0].cost < 1e-6 * max(before, 1e-9))):
             break
@@ -461,9 +479,10 @@ def optimize(model: Model, ranges: Sequence[VarRange], goals: Sequence[Goal], ma
 
 def _nelder_mead(f, x0, n, step, max_evals, hist, best, cancelled, tol):
     simplex = [x0]
+    steps = np.broadcast_to(np.asarray(step, float), (n,))
     for i in range(n):
         x = x0.copy()
-        x[i] = x[i] + step if x[i] + step <= 1.0 else x[i] - step
+        x[i] = x[i] + steps[i] if x[i] + steps[i] <= 1.0 else x[i] - steps[i]
         simplex.append(x)
     fs = []
     for x in simplex:

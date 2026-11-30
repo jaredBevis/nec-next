@@ -70,15 +70,17 @@ class OptimizeDialog(QtWidgets.QDialog):
         except O.OptimizeError:
             vals = {}
         names = model.variables()
-        self.vars = QtWidgets.QTableWidget(len(names), 4)
-        self.vars.setHorizontalHeaderLabels(["Variable", "Now", "From", "To"])
+        self.vars = QtWidgets.QTableWidget(len(names), 5)
+        self.vars.setHorizontalHeaderLabels(["Variable", "Now", "From", "To", "Integer only"])
         self.vars.horizontalHeader().setStretchLastSection(True)
         self.vars.verticalHeader().hide()
         self.vars.setColumnWidth(0, 160)
         self.vars.setColumnWidth(1, 110)
         self.vars.setColumnWidth(2, 140)
+        self.vars.setColumnWidth(3, 140)
         _fit_rows(self.vars)
         self._var_rows = []
+        self._int = {}
         for r, n in enumerate(names):
             v = vals.get(n, 0.0)
             cb = QtWidgets.QCheckBox(n)
@@ -94,6 +96,12 @@ class OptimizeDialog(QtWidgets.QDialog):
             cb.setChecked(bool(sv.get("on", False)))
             self.vars.setCellWidget(r, 2, lo)
             self.vars.setCellWidget(r, 3, hi)
+            ib = QtWidgets.QCheckBox()
+            ib.setToolTip(f"Only try whole numbers for {n} (turns, a transformer ratio…)")
+            ib.toggled.connect(lambda on, a=lo, b=hi: self._integer_changed(on, a, b))
+            ib.setChecked(bool(sv.get("int", False)))
+            self.vars.setCellWidget(r, 4, ib)
+            self._int[n] = ib
             self._var_rows.append((n, cb, now, lo, hi))
         lay.addWidget(self.vars, 2)
 
@@ -176,10 +184,16 @@ class OptimizeDialog(QtWidgets.QDialog):
             self.status.setText("Left out of the saved setup because the design no longer has them: "
                                 + ", ".join(dropped) + ".")
 
+    @staticmethod
+    def _integer_changed(on: bool, lo, hi):
+        for sp in (lo, hi):
+            sp.setDecimals(0 if on else 4)
+
     # ---------------------------------------------------------------- setup
     def setup(self) -> dict:
         """Everything the user set up, to restore next time (saved with the design)."""
-        return {"vars": {n: {"on": cb.isChecked(), "lo": lo.value(), "hi": hi.value()}
+        return {"vars": {n: {"on": cb.isChecked(), "lo": lo.value(), "hi": hi.value(),
+                             "int": self._int[n].isChecked()}
                          for n, cb, _now, lo, hi in self._var_rows},
                 "goals": [{"kind": g.kind, "f_lo": g.f_lo, "f_hi": g.f_hi, "target": g.target,
                            "weight": g.weight} for g in self.goal_list()],
@@ -236,7 +250,8 @@ class OptimizeDialog(QtWidgets.QDialog):
         return out
 
     def ranges(self) -> List[O.VarRange]:
-        return [O.VarRange(n, lo.value(), hi.value()) for n, cb, _now, lo, hi in self._var_rows
+        return [O.VarRange(n, lo.value(), hi.value(), self._int[n].isChecked())
+                for n, cb, _now, lo, hi in self._var_rows
                 if cb.isChecked()]
 
     # ---------------------------------------------------------------- run

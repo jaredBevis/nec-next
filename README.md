@@ -120,7 +120,9 @@ Both work on builder designs (the Variables list), raw NEC decks (their `SY` var
 
 For example, a 20/15 m fan dipole with goals "SWR ≤ 2 from 14.0 to 14.35 MHz" and "SWR ≤ 2 from 21.0 to 21.45 MHz", changing both arm lengths and their spacing, meets both in a few seconds.
 
-The optimizer remembers its setup (ticked variables, limits, goals, weights and run limit), so you can close it, change the antenna by hand and come back to the same goals. Builder and openEMS designs keep it in the `.nnx` file; raw NEC decks keep it in NEC Next's settings, by file. A variable you have since removed or renamed is left out, and the window says so. A NEC2c run takes milliseconds, so a few hundred runs is fine; with openEMS keep to the coarse mesh, a few variables and a small run limit.
+Tick **Integer only** for a variable that must be a whole number, such as a number of turns or a transformer ratio: the optimizer then tries only whole numbers between its limits, and runs each whole-number design once.
+
+The optimizer remembers its setup (ticked variables, limits, integer ticks, goals, weights and run limit), so you can close it, change the antenna by hand and come back to the same goals. Builder and openEMS designs keep it in the `.nnx` file; raw NEC decks keep it in NEC Next's settings, by file. A variable you have since removed or renamed is left out, and the window says so. A NEC2c run takes milliseconds, so a few hundred runs is fine; with openEMS keep to the coarse mesh, a few variables and a small run limit.
 
 ## 5. Reading the results
 

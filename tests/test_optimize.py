@@ -122,3 +122,24 @@ def test_tune_nec_dipole():
     rows = O.tune(m, "len", 14.2)
     assert abs(rows[-1].f_res - 14.2) / 14.2 < 0.003
     assert len(rows) <= 5
+
+
+def test_integer_variable_takes_whole_numbers():
+    """x is a whole number only: the bowl's centre x = 3 is still found, and no
+    fractional x is ever tried; y stays continuous."""
+    m = Bowl()
+    m.design.update(x=0.0, y=0.0)
+    ranges = [O.VarRange("x", -0.4, 7.6, integer=True), O.VarRange("y", -5, 5)]
+    best, hist = O.optimize(m, ranges, [O.Goal("swr", 10, 20, 1.2)], max_evals=200)
+    assert all(float(ev.values["x"]).is_integer() for ev in hist)
+    assert all(0 <= ev.values["x"] <= 7 for ev in hist)
+    assert best.values["x"] == 3.0
+    assert best.goals[0].met
+    # each whole-number design runs once
+    keys = [tuple(ev.values.values()) for ev in hist]
+    assert len(keys) == len(set(keys))
+
+
+def test_integer_range_without_a_whole_number():
+    with pytest.raises(O.OptimizeError):
+        O.optimize(Bowl(), [O.VarRange("x", 0.2, 0.8, integer=True)], [O.Goal("swr", 10, 20, 2)])
