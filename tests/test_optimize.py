@@ -159,3 +159,13 @@ def test_transformer_ratio_takes_variables():
     assert all(nt == nts[0] for nt in nts) and nts[0]
     m = O.BuilderModel(d, None, None, f_max=7.3, f_center=7.15, f_range=(7.0, 7.3))
     assert "k" in m.variables()
+
+
+def test_scientific_notation_and_si_prefixes():
+    from necnext.deck import evaluate, split_unit
+    s = {"x2": 5.0, "k": 2.0, "n": 3.0}
+    for text, want in (("1.5e-6", 1.5e-6), ("1.5u", 1.5e-6), ("10k", 1e4), ("2.2M", 2.2e6), ("4.7uH", 4.7e-6),
+                       ("2*4.7uH", 9.4e-6), ("1.5e-6*2", 3e-6), ("x2*2", 10.0), ("k*k", 4.0), ("3k*n", 9e3),
+                       ("26pF", 2.6e-11), ("2*12in", 0.6096)):
+        assert evaluate(text, s) == pytest.approx(want), text
+    assert split_unit("10k") == (10.0, "k", 1e3)

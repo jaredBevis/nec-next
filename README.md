@@ -93,7 +93,7 @@ The **Variables** tab holds named values that any field can use, for example `le
 - **Stepping values:** each number variable shows three decimals. Click a digit, or choose it with **◀ ▶**. Then **▲ ▼**, the Up/Down keys or the mouse wheel step that digit: the ones place by 1, the tenths by 0.1, and so on. The model re-runs after each step. You can also type a value.
 - **Deleting:** a variable still used anywhere can't be deleted. Its ✕ is grayed out, and clicking it lists every place it is used.
 
-**Units** can be written in any field: `mm cm km in ft` for lengths and `pF nF uF nH uH mH` for parts, for example `12.7mm`, `4.7uH` or `100pF`. Plain numbers are meters, farads, henries, ohms and degrees.
+**Units** can be written in any field: `mm cm km in ft` for lengths and `pF nF uF nH uH mH` for parts, for example `12.7mm`, `4.7uH` or `100pF`. Plain numbers are meters, farads, henries, ohms and degrees. Scientific notation (`1.5e-6`, `2.2e9`) and bare SI prefixes (`p n u k M G`, e.g. `1.5u` or `10k`; there is no bare `m`, which would read as metres) work everywhere too, including the Variables list and the optimizer's boxes. A variable written in scientific notation, or too small or large for a digit box, gets a plain text box instead; typing such a value into a digit box and pressing Enter switches it over.
 
 ## 4. Running a simulation
 

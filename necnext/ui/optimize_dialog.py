@@ -2,10 +2,12 @@
 goals (SWR across one or more bands, gain, front/back).  Both engines."""
 from __future__ import annotations
 
+import math
 import threading
 from typing import Callable, List, Optional
 
 from .. import optimize as O
+from ..deck import evaluate
 from ..engines.base import EngineError
 from . import theme
 from .compat import Qt, QtGui, QtWidgets, Signal
@@ -29,10 +31,48 @@ def _fit_rows(table: QtWidgets.QTableWidget):
     table.setStyleSheet(CELL_STYLE % theme.ACCENT)
 
 
+class NumBox(QtWidgets.QDoubleSpinBox):
+    """Number box that takes and shows any magnitude: 1.5e-6, 2.2e9, 1.5u, 10k,
+    or a plain number.  The arrows step the second significant digit."""
+
+    def __init__(self):
+        super().__init__()
+        self.setDecimals(15)
+
+    def textFromValue(self, v):
+        if self.decimals() == 0:
+            return f"{v:.0f}"
+        return f"{v:.6g}"
+
+    def valueFromText(self, text):
+        try:
+            return evaluate(text.replace(self.suffix(), "").strip(), {})
+        except Exception:  # noqa: BLE001
+            return self.value()
+
+    def validate(self, text, pos):
+        t = text.replace(self.suffix(), "").strip() if self.suffix() else text.strip()
+        try:
+            evaluate(t, {})
+            return QtGui.QValidator.State.Acceptable, text, pos
+        except Exception:  # noqa: BLE001
+            return QtGui.QValidator.State.Intermediate, text, pos
+
+    def fixup(self, text):
+        return self.textFromValue(self.value())
+
+    def stepBy(self, steps):
+        v = self.value()
+        if self.decimals() == 0 or v == 0:
+            step = 1.0 if self.decimals() == 0 else self.singleStep()
+        else:
+            step = 10.0 ** (math.floor(math.log10(abs(v))) - 1)
+        self.setValue(v + steps * step)
+
+
 def _spin(lo, hi, val, dec=3, suffix=""):
-    sp = QtWidgets.QDoubleSpinBox()
+    sp = NumBox()
     sp.setRange(lo, hi)
-    sp.setDecimals(dec)
     sp.setValue(val)
     if suffix:
         sp.setSuffix(suffix)
@@ -91,8 +131,8 @@ class OptimizeDialog(QtWidgets.QDialog):
             self.vars.setItem(r, 1, now)
             d = abs(v) * 0.2 or 1.0
             sv = saved_vars.get(n) or {}
-            lo = _spin(-1e9, 1e9, float(sv.get("lo", v - d)), 4)
-            hi = _spin(-1e9, 1e9, float(sv.get("hi", v + d)), 4)
+            lo = _spin(-1e15, 1e15, float(sv.get("lo", v - d)), 4)
+            hi = _spin(-1e15, 1e15, float(sv.get("hi", v + d)), 4)
             cb.setChecked(bool(sv.get("on", False)))
             self.vars.setCellWidget(r, 2, lo)
             self.vars.setCellWidget(r, 3, hi)
@@ -187,7 +227,7 @@ class OptimizeDialog(QtWidgets.QDialog):
     @staticmethod
     def _integer_changed(on: bool, lo, hi):
         for sp in (lo, hi):
-            sp.setDecimals(0 if on else 4)
+            sp.setDecimals(0 if on else 15)
 
     # ---------------------------------------------------------------- setup
     def setup(self) -> dict:

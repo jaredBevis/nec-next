@@ -68,7 +68,9 @@ _FUNCS = {
 _UNITS = {"mm": 1e-3, "cm": 1e-2, "km": 1e3, "in": 0.0254, "ft": 0.3048,
           # component values (converted to F / H)
           "pF": 1e-12, "nF": 1e-9, "uF": 1e-6, "\u00b5F": 1e-6,
-          "nH": 1e-9, "uH": 1e-6, "\u00b5H": 1e-6, "mH": 1e-3}
+          "nH": 1e-9, "uH": 1e-6, "\u00b5H": 1e-6, "mH": 1e-3,
+          # bare SI prefixes on a number: 1.5u, 10k, 2.2M (no "m": that would clash with metres)
+          "p": 1e-12, "n": 1e-9, "u": 1e-6, "\u00b5": 1e-6, "k": 1e3, "M": 1e6, "G": 1e9}
 _UNIT_ALT = "|".join(sorted(_UNITS, key=len, reverse=True))
 _UNIT_RE = re.compile(r"^([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)(" + _UNIT_ALT + r")$")
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z_0-9]*$")
@@ -149,7 +151,8 @@ def evaluate(expr: str, symbols: Dict[str, float]) -> float:
         return float(m.group(1)) * _UNITS[m.group(2)]
     py = expr.replace("^", "**")
     # unit suffix on a number inside an expression, e.g. 2*12in
-    py = re.sub(r"(\d+\.?\d*|\.\d+)(" + _UNIT_ALT + r")(?![A-Za-z_0-9])",
+    # (a number, not the digits at the end of a name such as x2, and possibly 1.5e-6)
+    py = re.sub(r"(?<![A-Za-z_0-9.])((?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)(" + _UNIT_ALT + r")(?![A-Za-z_0-9])",
                 lambda mm: f"({mm.group(1)}*{_UNITS[mm.group(2)]})", py)
     env = dict(_FUNCS)
     env.update(symbols)

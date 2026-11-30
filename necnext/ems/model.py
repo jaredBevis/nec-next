@@ -78,7 +78,7 @@ def is_solid(design: Optional[dict]) -> bool:
     return isinstance(design, dict) and design.get("kind") == "solid"
 
 
-_LEN_RE = re.compile(r"(\d+\.?\d*(?:[eE][-+]?\d+)?|\.\d+)(" + _UNIT_ALT + r")(?![A-Za-z_0-9])")
+_LEN_RE = re.compile(r"(?<![A-Za-z_0-9.])(\d+\.?\d*(?:[eE][-+]?\d+)?|\.\d+)(" + _UNIT_ALT + r")(?![A-Za-z_0-9])")
 
 
 def _mm_expr(expr: str) -> str:

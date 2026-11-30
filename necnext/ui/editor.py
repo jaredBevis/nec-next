@@ -265,7 +265,7 @@ class VariablePanel(QtWidgets.QWidget):
     def load(self, deck: Deck):
         self._deck = deck
         sig = [(v.name, split_unit(v.expr) is not None, "" if split_unit(v.expr) else v.expr,
-                (split_unit(v.expr) or (0, ""))[1]) for v in deck.variables]
+                (split_unit(v.expr) or (0, ""))[1], _sci(v.expr, v.value)) for v in deck.variables]
         if sig == self._sig:
             for w in self.inner.findChildren(_VarRow):
                 v = deck.symbols.get(w.name)
@@ -273,6 +273,11 @@ class VariablePanel(QtWidgets.QWidget):
                 if su:
                     v = su[0]
                 w.set_usage(self._usage(w.name))
+                if w.edit is not None:
+                    if not w.edit.hasFocus():
+                        w.set_expr(next((x.expr for x in deck.variables if x.name == w.name), ""),
+                                   deck.symbols.get(w.name))
+                    continue
                 if v is not None:
                     if w.spin is not None and not w.spin.hasFocus():
                         w.set_value(v)
@@ -293,12 +298,27 @@ class VariablePanel(QtWidgets.QWidget):
             self.lay.addWidget(lbl)
         for v in deck.variables:
             su = split_unit(v.expr)
-            row = _VarRow(v.name, su[0] if su else v.value, None if su else v.expr, su[1] if su else "")
+            if su and _sci(v.expr, v.value):
+                row = _VarRow(v.name, v.value, None, "", sci_text=v.expr, symbols=deck.symbols)
+            else:
+                row = _VarRow(v.name, su[0] if su else v.value, None if su else v.expr, su[1] if su else "")
             row.changed.connect(self.variableChanged)
             row.deleted.connect(self.deleteVariable)
             row.set_usage(self._usage(v.name))
             self.lay.addWidget(row)
         self.lay.addStretch(1)
+
+
+_SCI_RE = re.compile(r"\d[eE][-+]?\d")
+
+
+def _sci(expr: str, value: float) -> bool:
+    """Show this number variable in scientific notation: written that way, or too
+    small or too large for a digit box (e.g. 1.5e-6, 2.2e9)."""
+    if split_unit(expr) is None or split_unit(expr)[1]:
+        return False            # an expression, or a number with a unit suffix (4.7uH)
+    v = abs(value or 0.0)
+    return bool(_SCI_RE.search(expr)) or (v != 0 and (v < 1e-4 or v >= 1e7))
 
 
 class DigitSpinBox(QtWidgets.QDoubleSpinBox):
@@ -308,6 +328,8 @@ class DigitSpinBox(QtWidgets.QDoubleSpinBox):
     mouse wheel: the ones place steps by 1, the tenths by 0.1, and so on.
     The active digit stays highlighted.
     """
+
+    typed_text = Signal(str)     # a typed value the box can't hold as it is (1.5e-6, 10k)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -380,12 +402,47 @@ class DigitSpinBox(QtWidgets.QDoubleSpinBox):
     def textFromValue(self, v):
         return f"{v:.{self.decimals()}f}"
 
+    def _body(self, text: str) -> str:
+        t = text
+        if self.suffix() and t.endswith(self.suffix()):
+            t = t[: -len(self.suffix())]
+        return t.strip()
+
+    def validate(self, text, pos):
+        t = self._body(text)
+        if t and re.fullmatch(r"[-+]?[\d.]*([eE][-+]?\d*)?[a-zA-Z\u00b5]{0,2}", t) and re.search(r"[eE]|[a-zA-Z\u00b5]$", t):
+            # scientific notation or an SI suffix: let it through, handled on Enter
+            return QtGui.QValidator.State.Intermediate, text, pos
+        return super().validate(text, pos)
+
+    def keyPressEvent(self, ev):
+        if ev.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self._typed():
+            return
+        super().keyPressEvent(ev)
+
+    def focusOutEvent(self, ev):
+        self._typed()
+        super().focusOutEvent(ev)
+
+    def _typed(self) -> bool:
+        t = self._body(self.lineEdit().text())
+        if not re.search(r"[eE]|[a-zA-Z\u00b5]$", t):
+            return False
+        from ..deck import evaluate
+        try:
+            evaluate(t, {})
+        except Exception:  # noqa: BLE001
+            return False
+        self.typed_text.emit(t)
+        return True
+
 
 class _VarRow(QtWidgets.QFrame):
     changed = Signal(str, str)
     deleted = Signal(str)
 
-    def __init__(self, name: str, value: float, expr: Optional[str] = None, unit: str = ""):
+    def __init__(self, name: str, value: float, expr: Optional[str] = None, unit: str = "",
+                 sci_text: Optional[str] = None, symbols: Optional[dict] = None):
         super().__init__()
         self.setObjectName("tile")
         self.name = name
@@ -404,6 +461,24 @@ class _VarRow(QtWidgets.QFrame):
         g.addWidget(rm, 0, 2)
         self._busy = False
         self.unit = unit
+        self.edit = None
+        if sci_text is not None:
+            # scientific notation: a text box (1.5e-6, 2.2e9, also 1.5u or 10k)
+            self.spin = None
+            self._symbols = symbols or {}
+            self.edit = QtWidgets.QLineEdit(sci_text)
+            self.edit.setToolTip("Type a number such as 1.5e-6, 2.2e9, 1.5u or 10k, then press Enter")
+            self.val = QtWidgets.QLabel()
+            self.val.setObjectName("muted")
+            row = QtWidgets.QHBoxLayout()
+            row.addWidget(self.edit, 1)
+            row.addWidget(self.val)
+            g.addLayout(row, 0, 1)
+            g.setColumnStretch(1, 1)
+            self.edit.editingFinished.connect(self._edit_done)
+            self.edit.textChanged.connect(lambda _t: self._check_edit())
+            self._check_edit()
+            return
         if expr is not None:
             # computed from other variables: show the formula and its value
             self.spin = None
@@ -450,6 +525,7 @@ class _VarRow(QtWidgets.QFrame):
         g.addLayout(row, 0, 1)
         g.setColumnStretch(1, 1)
         self.spin.valueChanged.connect(self._spin)
+        self.spin.typed_text.connect(lambda t: self.changed.emit(self.name, t))
 
     def set_usage(self, usage):
         self.usage = list(usage)
@@ -473,7 +549,31 @@ class _VarRow(QtWidgets.QFrame):
             + "<br>• ".join(self.usage[:20]) + more
             + "<br><br>Replace it with a number or another variable in those places first, then delete it.")
 
+    def set_expr(self, text: str, value):
+        if self.edit is not None and self.edit.text() != text:
+            self.edit.setText(text)
+        self._check_edit()
+
+    def _check_edit(self):
+        from ..deck import evaluate
+        try:
+            v = evaluate(self.edit.text(), self._symbols)
+            self.val.setText(f"= {v:.6g}")
+            self.edit.setStyleSheet("")
+            return v
+        except Exception:  # noqa: BLE001
+            self.val.setText("error")
+            self.edit.setStyleSheet(f"border-color:{theme.BAD}")
+            return None
+
+    def _edit_done(self):
+        t = self.edit.text().strip()
+        if t and self._check_edit() is not None:
+            self.changed.emit(self.name, t)
+
     def set_value(self, v):
+        if self.edit is not None:
+            return
         if self.spin is None:
             self.val.setText(f"{self.expr}  =  {v:.6g}")
             return
