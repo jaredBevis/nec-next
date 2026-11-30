@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import csv
 import math
+import copy
+import json
 import os
 import threading
 import time
@@ -1264,9 +1266,42 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         from .optimize_dialog import OptimizeDialog
         model = self._opt_model()
-        dlg = OptimizeDialog(self, model, self.z0.value(), lambda vals: self._opt_apply(model, vals))
+        dlg = OptimizeDialog(self, model, self.z0.value(), lambda vals: self._opt_apply(model, vals),
+                             setup=self._opt_setup(),
+                             save_setup=lambda st, d=self.design, p=self.path: self._opt_save_setup(st, d, p))
         dlg.show()
         self._opt_dlg = dlg
+
+    # The optimizer setup (ticked variables, limits, goals, run limit) is kept with the
+    # design: in the .nnx file for builder and openEMS designs, and in the settings
+    # (by file path) for raw NEC decks, which have nowhere to keep it.
+    def _opt_setup(self) -> dict:
+        if self.design is not None:
+            return copy.deepcopy(self.design.get("optimizer") or {})
+        key = "optimizer/" + (os.path.abspath(self.path) if self.path else "")
+        mem = getattr(self, "_opt_mem", {})
+        if key in mem:
+            return copy.deepcopy(mem[key])
+        try:
+            return json.loads(self.settings.value(key, "") or "{}") if self.path else {}
+        except ValueError:
+            return {}
+
+    def _opt_save_setup(self, setup: dict, design: Optional[dict], path: Optional[str]):
+        """Store ``setup`` with the design (or deck path) the dialog was opened on,
+        even if another design has been opened since."""
+        if design is not None:
+            if design.get("optimizer") != setup:
+                design["optimizer"] = setup
+                if design is self.design and not self._dirty:
+                    self._dirty = True
+                    self._update_title()
+            return
+        key = "optimizer/" + (os.path.abspath(path) if path else "")
+        self._opt_mem = getattr(self, "_opt_mem", {})
+        self._opt_mem[key] = setup
+        if path:
+            self.settings.setValue(key, json.dumps(setup))
 
     def coupling_dialog(self):
         if not self.is_solid:

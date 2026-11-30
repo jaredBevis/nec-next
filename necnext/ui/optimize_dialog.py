@@ -46,13 +46,17 @@ class OptimizeDialog(QtWidgets.QDialog):
     finished_ = Signal(str)
 
     def __init__(self, parent, model: O.Model, z0: float = 50.0,
-                 apply: Optional[Callable[[dict], None]] = None, goals: Optional[List[O.Goal]] = None):
+                 apply: Optional[Callable[[dict], None]] = None, goals: Optional[List[O.Goal]] = None,
+                 setup: Optional[dict] = None, save_setup: Optional[Callable[[dict], None]] = None):
         super().__init__(parent)
         self.setWindowTitle(f"Optimize ({model.kind})")
         self.resize(820, 720)
         self.model = model
         self.z0 = z0
         self.apply_cb = apply
+        self.save_cb = save_setup
+        setup = setup or {}
+        saved_vars = setup.get("vars") or {}
         self.best: Optional[O.Evaluation] = None
         self.n_runs = 0
         self._stop = False
@@ -84,7 +88,10 @@ class OptimizeDialog(QtWidgets.QDialog):
             now.setFlags(Qt.ItemFlag.ItemIsEnabled)
             self.vars.setItem(r, 1, now)
             d = abs(v) * 0.2 or 1.0
-            lo, hi = _spin(-1e9, 1e9, v - d, 4), _spin(-1e9, 1e9, v + d, 4)
+            sv = saved_vars.get(n) or {}
+            lo = _spin(-1e9, 1e9, float(sv.get("lo", v - d)), 4)
+            hi = _spin(-1e9, 1e9, float(sv.get("hi", v + d)), 4)
+            cb.setChecked(bool(sv.get("on", False)))
             self.vars.setCellWidget(r, 2, lo)
             self.vars.setCellWidget(r, 3, hi)
             self._var_rows.append((n, cb, now, lo, hi))
@@ -110,6 +117,15 @@ class OptimizeDialog(QtWidgets.QDialog):
         _fit_rows(self.goals)
         lay.addWidget(self.goals, 2)
         f_lo, f_hi = model.freq_range()
+        if goals is None and setup.get("goals"):
+            goals = []
+            for gd in setup["goals"]:
+                try:
+                    if gd.get("kind") in O.GOAL_KINDS:
+                        goals.append(O.Goal(gd["kind"], float(gd["f_lo"]), float(gd.get("f_hi", 0.0)),
+                                            float(gd.get("target", 2.0)), float(gd.get("weight", 1.0))))
+                except (KeyError, TypeError, ValueError):
+                    pass
         for g in goals or [O.Goal("swr", f_lo, f_hi, 2.0)]:
             self._add_goal(g)
 
@@ -117,7 +133,7 @@ class OptimizeDialog(QtWidgets.QDialog):
         row.addWidget(QtWidgets.QLabel("At most"))
         self.max_runs = QtWidgets.QSpinBox()
         self.max_runs.setRange(5, 5000)
-        self.max_runs.setValue(200 if model.fast else 40)
+        self.max_runs.setValue(int(setup.get("max_runs") or (200 if model.fast else 40)))
         row.addWidget(self.max_runs)
         row.addWidget(QtWidgets.QLabel("runs"))
         row.addStretch(1)
@@ -153,6 +169,27 @@ class OptimizeDialog(QtWidgets.QDialog):
         close.clicked.connect(self.reject)
         self.evaluated.connect(self._on_eval)
         self.finished_.connect(self._done)
+        self.finished.connect(lambda _r: self._save())
+        self._initial = self.setup()
+        dropped = sorted(set(saved_vars) - set(names))
+        if dropped:
+            self.status.setText("Left out of the saved setup because the design no longer has them: "
+                                + ", ".join(dropped) + ".")
+
+    # ---------------------------------------------------------------- setup
+    def setup(self) -> dict:
+        """Everything the user set up, to restore next time (saved with the design)."""
+        return {"vars": {n: {"on": cb.isChecked(), "lo": lo.value(), "hi": hi.value()}
+                         for n, cb, _now, lo, hi in self._var_rows},
+                "goals": [{"kind": g.kind, "f_lo": g.f_lo, "f_hi": g.f_hi, "target": g.target,
+                           "weight": g.weight} for g in self.goal_list()],
+                "max_runs": self.max_runs.value()}
+
+    def _save(self):
+        st = self.setup()
+        if self.save_cb and st != self._initial:      # opening and closing alone changes nothing
+            self.save_cb(st)
+            self._initial = st
 
     # ---------------------------------------------------------------- goals table
     def _add_goal(self, g: Optional[O.Goal]):
@@ -211,6 +248,7 @@ class OptimizeDialog(QtWidgets.QDialog):
         if not goals:
             QtWidgets.QMessageBox.information(self, "Optimize", "Add at least one goal.")
             return
+        self._save()
         self._stop = False
         self.best = None
         self.n_runs = 0

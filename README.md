@@ -118,7 +118,9 @@ Both work on builder designs (the Variables list), raw NEC decks (their `SY` var
 - *Tools ▸ Tune variable…* changes one variable: either over a list of values, showing where the S11 minimum lands for each, or until the S11 minimum sits on a target frequency (usually three to five runs).
 - *Tools ▸ Optimize…* (Ctrl+Shift+O) changes several variables at once, each between limits you set, to meet a list of goals together: **SWR at most** a target across a band (add one per band for a multiband antenna), **gain at least** and **front/back at least** at a frequency. Each goal has a weight. It stops when every goal is met, when it stops improving, or at the run limit, and shows each goal's result as it goes. **Use best values** writes them into the design.
 
-For example, a 20/15 m fan dipole with goals "SWR ≤ 2 from 14.0 to 14.35 MHz" and "SWR ≤ 2 from 21.0 to 21.45 MHz", changing both arm lengths and their spacing, meets both in a few seconds. A NEC2c run takes milliseconds, so a few hundred runs is fine; with openEMS keep to the coarse mesh, a few variables and a small run limit.
+For example, a 20/15 m fan dipole with goals "SWR ≤ 2 from 14.0 to 14.35 MHz" and "SWR ≤ 2 from 21.0 to 21.45 MHz", changing both arm lengths and their spacing, meets both in a few seconds.
+
+The optimizer remembers its setup (ticked variables, limits, goals, weights and run limit), so you can close it, change the antenna by hand and come back to the same goals. Builder and openEMS designs keep it in the `.nnx` file; raw NEC decks keep it in NEC Next's settings, by file. A variable you have since removed or renamed is left out, and the window says so. A NEC2c run takes milliseconds, so a few hundred runs is fine; with openEMS keep to the coarse mesh, a few variables and a small run limit.
 
 ## 5. Reading the results
 
