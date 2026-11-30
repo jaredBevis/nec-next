@@ -546,8 +546,10 @@ class DesignPanel(QtWidgets.QWidget):
                 text_field(it, "voltage", "Voltage (V)")
                 text_field(it, "phase", "Phase (°)", "Relative phase when there are several feeds")
                 text_field(it, "ratio", "Transformer (feed : antenna)",
-                           "Blank for none. 1:4 = 4:1 balun feeding ~200 Ω, 1:49 = EFHW transformer",
-                           placeholder="none, e.g. 1:4 or 1:49")
+                           "Impedance ratio, blank for none. 1:4 = 4:1 balun feeding ~200 Ω, 1:49 = EFHW "
+                           "transformer. Variables work too: 1:n, or just n (meaning 1:n), or k*k for k turns "
+                           "to 1, so the optimizer can change it (tick Integer only there for whole numbers).",
+                           placeholder="none, e.g. 1:49, 1:n or n")
             elif t == "load":
                 combo(it, "kind", "Type", B.LOAD_KINDS, rebuild_form=True)
                 k = it.get("kind", "coil")

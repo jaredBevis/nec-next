@@ -513,9 +513,12 @@ def generate(design: dict, f_max: float, f_center: Optional[float] = None, sim_c
                 vr, vi = V * math.cos(ph), V * math.sin(ph)
                 ratio = (it.get("ratio") or "").strip()
                 if ratio and ratio not in ("1:1",):
-                    if ":" not in ratio:
-                        raise BuildError(f"{where}: transformer ratio must look like 1:49")
-                    a, b = (E(x, where) for x in ratio.split(":", 1))
+                    # feed : antenna impedance ratio, e.g. 1:49 or 1:n; a single value or
+                    # expression (49, n, k*k) means 1:value
+                    if ":" in ratio:
+                        a, b = (E(x, where) for x in ratio.split(":", 1))
+                    else:
+                        a, b = 1.0, E(ratio, where)
                     if a <= 0 or b <= 0:
                         raise BuildError(f"{where}: transformer ratio values must be positive")
                     n_src += 1

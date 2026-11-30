@@ -143,3 +143,19 @@ def test_integer_variable_takes_whole_numbers():
 def test_integer_range_without_a_whole_number():
     with pytest.raises(O.OptimizeError):
         O.optimize(Bowl(), [O.VarRange("x", 0.2, 0.8, integer=True)], [O.Goal("swr", 10, 20, 2)])
+
+
+def test_transformer_ratio_takes_variables():
+    """1:n, n alone and k*k all give the same transformer, so the optimizer can change it."""
+    from necnext import builder as B
+    d = B.load(os.path.join(EXAMPLES, "08 End-fed half-wave 40m.nnx"))
+    d["variables"] += [["n", "49"], ["k", "7"]]
+    feed = next(it for el in d["elements"] for it in el["items"] if it.get("ratio"))
+    nts = []
+    for r in ("1:49", "1:n", "n", "k*k"):
+        feed["ratio"] = r
+        nt = [ln.split("'")[0] for ln in B.generate(d, 7.3).deck_text.splitlines() if ln.startswith("NT")]
+        nts.append(nt)
+    assert all(nt == nts[0] for nt in nts) and nts[0]
+    m = O.BuilderModel(d, None, None, f_max=7.3, f_center=7.15, f_range=(7.0, 7.3))
+    assert "k" in m.variables()
