@@ -151,6 +151,12 @@ class DesignPanel(QtWidgets.QWidget):
                              f"{gen.seg_target:.3g} m (λ/{self.design.get('density', '40')} at the top frequency)")
         if gen:
             self._refresh_labels()
+            # re-check the form's fields against the (possibly new) variables
+            for upd in list(getattr(self, "_hint_updaters", [])):
+                try:
+                    upd()
+                except RuntimeError:        # the field was deleted with an old form
+                    pass
         self._update_positions()
 
     def _symbols(self):
@@ -363,6 +369,7 @@ class DesignPanel(QtWidgets.QWidget):
 
     # ------------------------------------------------------------ forms
     def _build_form(self):
+        self._hint_updaters = []
         w = QtWidgets.QWidget()
         outer = QtWidgets.QVBoxLayout(w)
         outer.setContentsMargins(10, 8, 10, 10)
@@ -403,9 +410,10 @@ class DesignPanel(QtWidgets.QWidget):
                     hint.setText("")
                     e.setStyleSheet("")
                     return
+                sym = self._symbols()       # fresh: variables may have changed since the form was built
                 try:
-                    if ":" in t:
-                        a_, b_ = (evaluate(x, sym) for x in t.split(":", 1))
+                    if ":" in t or key == "ratio":
+                        a_, b_ = (evaluate(x, sym) for x in t.split(":", 1)) if ":" in t else (1.0, evaluate(t, sym))
                         if a_ <= 0 or b_ <= 0:
                             raise ValueError
                         hint.setText(f"Z × {b_ / a_:.3g}")
@@ -430,6 +438,7 @@ class DesignPanel(QtWidgets.QWidget):
                 upd()
             e.editingFinished.connect(commit)
             e.textChanged.connect(lambda _=None: upd())
+            self._hint_updaters.append(upd)
             upd()
             row = QtWidgets.QHBoxLayout()
             row.addWidget(e, 1)
