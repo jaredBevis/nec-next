@@ -67,10 +67,15 @@ class Patch:
 class Geometry:
     segments: List[Segment] = field(default_factory=list)
     patches: List[Patch] = field(default_factory=list)
+    # solid-design primitives (openEMS engine): dicts with "kind" box/sheet/via/port, metres
+    solids: List[dict] = field(default_factory=list)
 
     def bounds(self):
         pts = [s.p1 for s in self.segments] + [s.p2 for s in self.segments] + \
               [p.center for p in self.patches]
+        for so in self.solids:
+            pts += [np.asarray(p, float) for p in so.get("points", [])]
+            pts += [np.asarray(so[k], float) for k in ("p1", "p2") if k in so]
         if not pts:
             return np.zeros(3), np.ones(3)
         a = np.array(pts)
@@ -143,6 +148,7 @@ class RunResult:
     geometry: Geometry
     output: str
     warnings: List[str] = field(default_factory=list)
+    extra: dict = field(default_factory=dict)       # engine-specific extras (e.g. a pattern from a sweep)
 
 
 # --------------------------------------------------------------- parsing

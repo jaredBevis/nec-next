@@ -201,6 +201,11 @@ def build_html(win, images: Dict[str, str]) -> str:
             if key in images:
                 h.append(f"<p><img src='{images[key]}' width='640'></p>")
 
+    if design is not None and design.get("kind") == "solid":
+        h += _solid_sections(win, design)
+        h.append("</body></html>")
+        return "".join(h)
+
     # ---- simulation settings
     h.append("<h2>Simulation settings</h2>")
     srows = [["Sweep", f"{win.f_start.value():.4f} – {win.f_stop.value():.4f} MHz, {win.f_steps.value()} points"],
@@ -271,6 +276,57 @@ def build_html(win, images: Dict[str, str]) -> str:
     h.append(f"<pre>{_e(deck_text)}</pre>")
     h.append("</body></html>")
     return "".join(h)
+
+
+def _solid_sections(win, design: dict) -> List[str]:
+    """Settings, parameters and build list for an openEMS (solid) design."""
+    import json
+    from ..ems import model as M
+    h: List[str] = []
+    sim = design.get("sim") or {}
+    h.append("<h2>Simulation settings</h2>")
+    srows = [["Engine", "openEMS (FDTD)"],
+             ["Sweep", f"{win.f_start.value():.4f} – {win.f_stop.value():.4f} MHz, {win.f_steps.value()} points"],
+             ["Reference impedance", f"{win.z0.value():g} Ω"],
+             ["Mesh", str(sim.get("mesh", "normal"))],
+             ["Boundary", str(sim.get("boundary", "MUR"))],
+             ["End criterion", f"{sim.get('end_db', -40)} dB, at most {sim.get('max_steps', 60000)} steps"]]
+    h.append(_table(["Setting", "Value"], srows))
+    try:
+        s = M.evaluate_design(design)
+    except Exception as e:  # noqa: BLE001 - show the problem in the report instead
+        s = None
+        h.append(f"<p class='warn'>The design could not be evaluated: {_e(e)}</p>")
+    vars_ = design.get("variables") or {}
+    if vars_:
+        h.append("<h2>Parameters</h2>")
+        vals = getattr(s, "symbols", {}) if s is not None else {}
+        h.append(_table(["Name", "Expression", "Value"],
+                        [[n, e, _f(vals.get(n), 4) if n in vals else ""] for n, e in vars_.items()],
+                        num_cols=(2,)))
+    if s is not None:
+        h.append("<h2>Stackup</h2>")
+        h.append(_table(["Layer", "Thickness (mm)", "εr", "tan δ"],
+                        [[l.name, _f(l.z1 - l.z0, 4), _f(l.eps_r, 3), _f(l.tan_d, 4)] for l in s.layers],
+                        num_cols=(1, 2, 3)))
+        h.append("<h2>Build list</h2>")
+        rows = []
+        for m in s.metals:
+            xs = [p[0] for p in m.points] if getattr(m, "points", None) else []
+            ys = [p[1] for p in m.points] if getattr(m, "points", None) else []
+            ext = f"{min(xs):.3f}…{max(xs):.3f} × {min(ys):.3f}…{max(ys):.3f}" if xs else ""
+            rows.append(["Copper", m.name, f"z {m.z:.3f} mm", ext])
+        for v in s.vias:
+            rows.append(["Via", "", f"z {v.z0:.3f}–{v.z1:.3f}, Ø {2 * v.radius:.3f}", f"{v.x:.3f}, {v.y:.3f}"])
+        for b in s.blocks:
+            rows.append(["Dielectric", b.name, f"εr {b.eps_r:g}", b.shape])
+        for i, p in enumerate(s.ports):
+            rows.append(["Port", p.name or f"Port {i + 1}", f"{p.R:g} Ω, amp {p.amplitude:g}, phase {p.phase:g}°",
+                         f"{p.a[0]:.3f}, {p.a[1]:.3f}, {p.a[2]:.3f} → {p.b[0]:.3f}, {p.b[1]:.3f}, {p.b[2]:.3f}"])
+        h.append(_table(["Kind", "Name", "Details", "Extent / position (mm)"], rows))
+    h.append("<h2>Appendix: design file</h2>")
+    h.append(f"<pre>{_e(json.dumps(design, indent=1))}</pre>")
+    return h
 
 
 # ------------------------------------------------------------------ dialog

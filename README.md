@@ -23,7 +23,8 @@ By KB6JRD · version 0.3 · GPL-3.0-or-later
 7. Raw NEC decks
 8. Keyboard shortcuts
 9. Install, uninstall and troubleshooting
-10. License
+10. Advanced mode: openEMS for printed and solid antennas
+11. License
 
 ## 1. Quick start
 
@@ -92,7 +93,7 @@ The **Variables** tab holds named values that any field can use, for example `le
 - **Stepping values:** each number variable shows three decimals. Click a digit, or choose it with **◀ ▶**. Then **▲ ▼**, the Up/Down keys or the mouse wheel step that digit: the ones place by 1, the tenths by 0.1, and so on. The model re-runs after each step. You can also type a value.
 - **Deleting:** a variable still used anywhere can't be deleted. Its ✕ is grayed out, and clicking it lists every place it is used.
 
-**Units** can be written in any field: `mm cm km in ft` for lengths and `pF nF uF nH uH mH` for parts, for example `12.7mm`, `4.7uH` or `100pF`. Plain numbers are meters, farads, henries, ohms and degrees.
+**Units** can be written in any field: `mm cm km in ft` for lengths and `pF nF uF nH uH mH` for parts, for example `12.7mm`, `4.7uH` or `100pF`. Plain numbers are meters, farads, henries, ohms and degrees. Scientific notation (`1.5e-6`, `2.2e9`) and bare SI prefixes (`p n u k M G`, e.g. `1.5u` or `10k`; there is no bare `m`, which would read as metres) work everywhere too, including the Variables list and the optimizer's boxes. A variable written in scientific notation, or too small or large for a digit box, gets a plain text box instead; typing such a value into a digit box and pressing Enter switches it over.
 
 ## 4. Running a simulation
 
@@ -109,6 +110,19 @@ The **Simulation** panel under the list controls the runs.
 | Re-run automatically on edits | Runs after each change. Untick it for large models and press F5 instead. |
 
 **F5** runs the sweep and the pattern, **F7** only the sweep, **F8** only the pattern, and **Esc** stops. nec2c runs in the background, so the window never freezes. Simulation settings are saved in the `.nnx` file.
+
+### Tuning and optimizing
+
+Both work on builder designs (the Variables list), raw NEC decks (their `SY` variables) and openEMS designs (the Parameters tab), with the ground and Z₀ set in the Simulation panel.
+
+- *Tools ▸ Tune variable…* changes one variable: either over a list of values, showing where the S11 minimum lands for each, or until the S11 minimum sits on a target frequency (usually three to five runs).
+- *Tools ▸ Optimize…* (Ctrl+Shift+O) changes several variables at once, each between limits you set, to meet a list of goals together: **SWR at most** a target across a band (add one per band for a multiband antenna), **gain at least** and **front/back at least** at a frequency. Each goal has a weight. It stops when every goal is met, when it stops improving, or at the run limit, and shows each goal's result as it goes. **Use best values** writes them into the design.
+
+For example, a 20/15 m fan dipole with goals "SWR ≤ 2 from 14.0 to 14.35 MHz" and "SWR ≤ 2 from 21.0 to 21.45 MHz", changing both arm lengths and their spacing, meets both in a few seconds.
+
+Tick **Integer only** for a variable that must be a whole number, such as a number of turns or a transformer ratio: the optimizer then tries only whole numbers between its limits, and runs each whole-number design once.
+
+The optimizer remembers its setup (ticked variables, limits, integer ticks, goals, weights and run limit), so you can close it, change the antenna by hand and come back to the same goals. Builder and openEMS designs keep it in the `.nnx` file; raw NEC decks keep it in NEC Next's settings, by file. A variable you have since removed or renamed is left out, and the window says so. A NEC2c run takes milliseconds, so a few hundred runs is fine; with openEMS keep to the coarse mesh, a few variables and a small run limit.
 
 ## 5. Reading the results
 
@@ -232,7 +246,7 @@ reg delete HKCU\Software\NecNext /f
 
 | Extension | Contents |
 |---|---|
-| `.nnx` | NEC Next design (JSON): elements, items, variables, design and simulation settings. |
+| `.nnx` | NEC Next design (JSON): elements, items, variables, design and simulation settings. openEMS designs use the same extension with `"kind": "solid"`. |
 | `.nec` | Standard NEC-2 card deck. |
 
 ### Source layout
@@ -243,15 +257,47 @@ necnext/
   deck.py        NEC deck parser, expression evaluator, run-deck builder
   engine.py      runs nec2c and parses its output (geometry, impedance, currents, patterns)
   bands.py       amateur band plans (USA, IARU regions 1-3)
+  optimize.py    tuner and multi-goal optimizer (both engines)
+  engines/       engine interface: nec.py (NEC2c, default) and ems.py (openEMS, advanced mode)
+  ems/           openEMS designs: model.py (solid design), csx.py (CSXCAD XML), mesh.py, results.py,
+                 templates.py, kicad_import.py and kicad_pcb.py (KiCad boards), tune.py
   ui/            Qt interface (PySide6, PyQt6 or PyQt5 through pyqtgraph)
-    mainwindow.py  designer.py  editor.py  structure.py  report.py  helpdoc.py
-    view3d.py  plots.py  theme.py  compat.py
+    mainwindow.py  designer.py  solid.py  editor.py  structure.py  report.py  helpdoc.py
+    view3d.py  plots.py  theme.py  compat.py  kicad_dialog.py  tune_dialog.py
+    optimize_dialog.py  coupling_dialog.py
   examples/      builder designs (.nnx) and sample decks (.nec)
 bin/windows/     nec2c.exe and its source
+docs/            openEMS install guide and validation checklist
 tests/           pytest tests
 ```
 
-## 10. License
+## 10. Advanced mode: openEMS for printed and solid antennas
+
+NEC2c models wires. For patches, printed inverted-F antennas, slots, dielectric resonators and anything on a PCB substrate, NEC Next can use [openEMS](https://openems.de), a free FDTD solver, as a second engine. NEC2c stays the default; openEMS is only used for designs created in advanced mode.
+
+1. Install openEMS outside NEC Next. The step-by-step guide for Windows, Debian, Ubuntu and Raspberry Pi is in [docs/INSTALL_OPENEMS.md](docs/INSTALL_OPENEMS.md) (also under *Help ▸ Installing openEMS*). You also need the Python `h5py` package.
+2. In *Tools ▸ Settings*, set the openEMS folder, press **Test**, then tick **Advanced mode**. The tick box stays disabled until openEMS is found.
+3. Use *File ▸ New openEMS design…* (Ctrl+Shift+N) or *File ▸ Examples ▸ openEMS designs* to start from a probe-fed patch, inset-fed patch, slot dipole, inverted-F, dielectric resonator, two-patch phased array or a strip dipole that can be checked against NEC2c.
+
+The design panel works like the wire builder. The **Structure** tab lists the board and its layers, copper (rectangles, tracks, polygons), ports, vias and dielectric blocks, with quick insert buttons above and a property form below for the selected item. The list and the 3D view select each other: click a patch, port or layer in 3D to edit it, or pick it in the list to see it highlighted. Other tabs hold parameters (variables with units such as `mm` or `mil`), openEMS settings and the raw JSON. While a run is processing the Run button shows ⏳ Running…. The openEMS tab estimates the mesh size, memory and run time before you run. **Run** does one FDTD run that gives the whole sweep plus far-field data at 12 frequencies, so moving the pattern marker afterwards takes under a second. Designs are saved as `.nnx` files with `"kind": "solid"`.
+
+### Importing an antenna from KiCad
+
+*File ▸ Import KiCad PCB…* reads a `.kicad_pcb` file (KiCad 6 or later). Drag a rectangle over the antenna and the ground you want to include, or use **Around feed ±**; only copper inside the rectangle is read, so a busy ground net elsewhere on the board costs nothing. Pick the feed: either across the gap between two pads (a 0 Ω or matching footprint is ideal) or from a pad down to the ground copper under it. The import brings the stackup (thickness, εr and loss tangent), tracks, arcs, pads, copper graphics, zone fills with their holes, vias and the board outline, all cut to the crop. Copper layers with nothing inside the crop are left out and their dielectric merged, which keeps thin inner prepregs from slowing the run. Refill zones in KiCad before saving the board.
+
+KiCad tracks have round ends, so a track reaches half its width past each end point. The importer keeps that copper, so an imported antenna can resonate a few percent lower than a hand-entered one with square ends.
+
+### Tuning a parameter
+
+On the Structure tab (or in the 3D view), select a copper rectangle (imported straight tracks and rectangular pads are rectangles) and press **Make parameter…** to turn its length along x or y into a parameter, keeping one end where it is. *Tools ▸ Tune variable…* then either sweeps a parameter over a list of values or moves it until the S11 minimum sits on a target frequency (usually three or four runs), and **Use selected value** puts the result into the design. Changes are not written back to the KiCad board yet; the design's notes give the KiCad origin so the new length can be entered there by hand.
+
+### Several ports and phased arrays
+
+Give each element its own port and set its **Amplitude** and **Phase** in the port's properties: one run drives them all together, and the pattern is the array's pattern. A port with a larger phase leads, so the beam swings away from it. The phase is applied as a time delay of that port's pulse, which is exact at the centre of the sweep. With more than one port, **Show port** in the Simulation panel picks whose active impedance the tiles, SWR and Smith chart show. *Tools ▸ Port coupling and S-parameters (openEMS)…* runs once per port with the others terminated, plots every |S|, shows the matrix at any frequency and saves a Touchstone `.sNp` file. The *Two-patch array (phased)* example has a `dphi` parameter to try this.
+
+An FDTD run takes seconds to minutes rather than milliseconds. Start with the *Coarse* mesh while tuning, then confirm with *Normal* or *Fine*.
+
+## 11. License
 
 **NEC Next** is © 2026 KB6JRD. It is free software under the **GNU General Public License v3.0 or later** (see `LICENSE`). You may use, study, share and change it. If you distribute it, or a changed version, you must do so under the same license and include the source.
 
@@ -263,10 +309,15 @@ It uses and bundles:
 | Qt for Python: PySide6 (Windows) / PyQt5 (Linux) | LGPL-3.0 / GPL-3.0 |
 | pyqtgraph | MIT |
 | NumPy | BSD-3-Clause |
+| KiCad board reader (`necnext/ems/kicad_pcb.py`, from pcb-fem) | LGPL-2.1-or-later, used under GPL-3.0-or-later |
+| openEMS and CSXCAD (installed separately, optional; run as a separate program) | GPL-3.0 / LGPL-3.0 |
+| h5py (optional, advanced mode) | BSD-3-Clause |
 | PyOpenGL | BSD-style |
+
+`THIRD_PARTY_NOTICES.md` has the details: where each component comes from, how NEC Next uses it, and what to keep if you redistribute NEC Next (also under *Help ▸ License*).
 
 NEC-2 itself was developed at Lawrence Livermore National Laboratory, and nec2c is Neoklis Kyriazis' (5B4AZ) C translation of it. Simulation results are only as good as the model. Check important designs against measurements.
 
 ## Not built yet
 
-An optimizer (like 4NEC2's optimizer and sweeper over variables), near-field plots, comparing several models at once, and a one-file Windows build.
+Near-field plots, comparing several models at once, and a one-file Windows build.
